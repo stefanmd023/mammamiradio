@@ -1,0 +1,72 @@
+name: Private Home context (standalone AMD64)
+
+on:
+  push:
+    branches: [private-home-context]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-home-context-build
+  cancel-in-progress: true
+
+jobs:
+  build-test-publish:
+    if: github.ref == 'refs/heads/private-home-context'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
+
+      - name: Validate bundled media rights
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python scripts/media-proof.py --quick --output media-proof.json
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build candidate
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mammamiradio:private-ci
+          cache-from: type=gha,scope=private-home-context
+          cache-to: type=gha,scope=private-home-context,mode=max
+
+      - name: Offline image and Home-context tests
+        run: |
+          docker run --rm --network none --entrypoint python mammamiradio:private-ci -m pip check
+          docker run --rm --network none --entrypoint python \
+            -e PYTHON_DOTENV_DISABLED=1 \
+            -v "$GITHUB_WORKSPACE/tests/home:/tests/home:ro" \
+            mammamiradio:private-ci -m unittest discover -s /tests/home -p 'test_private_context*.py' -v
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="fullcontext-${GITHUB_SHA:0:12}"
+          docker tag mammamiradio:private-ci "$image:$tag"
+          docker tag mammamiradio:private-ci "$image:fullcontext"
+          docker push "$image:$tag"
+          docker push "$image:fullcontext"

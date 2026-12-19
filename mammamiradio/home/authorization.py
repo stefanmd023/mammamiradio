@@ -4,6 +4,7 @@ R0 has two deliberately coarse modes:
 
     pre-existing station database -> legacy context (continuity bridge)
     cold-created station database -> narrow ambient context
+    explicit local operator mapping (fork) -> private selected context
 
 The later Home Profile release replaces this coarse install gate with durable
 per-capability grants.  Until then, the narrow projection is the one choke point
@@ -14,6 +15,7 @@ this projection and remain the independent subtractive authority.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -43,12 +45,67 @@ _WEATHER_FAMILIES = {
 }
 _DAYLIGHT_STATES = frozenset({"above_horizon", "below_horizon"})
 
+# The fork's explicit operator profile grants named household appliances, not
+# identity, tracking, security or free-text domains. Unknown domains fail closed.
+PRIVATE_ENTITY_DOMAINS = frozenset({
+    "binary_sensor", "climate", "fan", "humidifier", "input_boolean", "light",
+    "media_player", "sensor", "sun", "switch", "timer", "vacuum", "weather",
+})
+_PRIVATE_STATES = frozenset({
+    "on", "off", "active", "idle", "paused", "playing", "standby", "buffering",
+    "cleaning", "docked", "returning", "error", "running", "finished", "complete",
+    "occupied", "vacant", "auto", "heat", "cool", "heat_cool", "dry", "fan_only",
+})
+_PRIVATE_ATTRIBUTES = frozenset({
+    "entity_category", "device_class", "unit_of_measurement", "temperature_unit",
+    "temperature", "current_temperature", "brightness", "area", "area_name", "area_id",
+})
+
+
+def _private_state(entity_id: str, data: object) -> dict | None:
+    """Select bounded state/attributes before any event or prompt consumer."""
+    if not isinstance(data, dict):
+        return None
+    domain = entity_id.split(".", 1)[0]
+    state = data.get("state")
+    if not isinstance(state, str) or not state or len(state) > 80:
+        return None
+    attrs = data.get("attributes")
+    if attrs is not None and not isinstance(attrs, dict):
+        return None
+    attrs = attrs or {}
+    if domain == "weather":
+        if state not in _WEATHER_FAMILIES:
+            return None
+    elif domain == "sun":
+        if state not in _DAYLIGHT_STATES:
+            return None
+    elif state not in _PRIVATE_STATES:
+        if domain != "sensor":
+            return None
+        try:
+            if not math.isfinite(float(state)):
+                return None
+        except ValueError:
+            return None
+    return {
+        "entity_id": entity_id,
+        "state": state,
+        "attributes": {
+            key: value for key, value in attrs.items()
+            if key in _PRIVATE_ATTRIBUTES and isinstance(value, (str, int, float, bool))
+        },
+        **{key: data[key] for key in ("last_changed", "last_updated") if isinstance(data.get(key), str)},
+    }
+
+
 
 class HomeAuthorizationMode(StrEnum):
-    """R0 runtime modes; intentionally not a user-facing setting."""
+    """Runtime scopes: upstream legacy/narrow and the fork-only private opt-in."""
 
     LEGACY = "legacy"
     NARROW = "narrow"
+    PRIVATE = "private"
 
 
 @dataclass(frozen=True)
@@ -84,7 +141,7 @@ def expand_muted_with_ambient_sources(muted_ids: set[str], ambient_sources: Mapp
 
 @dataclass(frozen=True)
 class HomeAuthorization:
-    """Coarse R0 authorization selected from immutable install provenance."""
+    """Home scope bound to verified legacy evidence or explicit local selection."""
 
     mode: HomeAuthorizationMode
     bindings: HomeBindings = field(default=EMPTY_HOME_BINDINGS, repr=False)
@@ -94,6 +151,24 @@ class HomeAuthorization:
         if not bindings.identity or not bindings.entities:
             raise ValueError("legacy authorization requires verified private bindings")
         return cls(HomeAuthorizationMode.LEGACY, bindings)
+
+    @classmethod
+    def private(cls, bindings: HomeBindings) -> HomeAuthorization:
+        if not bindings.identity or not bindings.entities:
+            raise ValueError("private authorization requires an explicit operator mapping")
+        return cls(HomeAuthorizationMode.PRIVATE, bindings)
+
+    def permits_household_entity(self, entity_id: str) -> bool:
+        if self.mode is HomeAuthorizationMode.LEGACY:
+            return bool(self.bindings.identity)
+        if self.mode is HomeAuthorizationMode.PRIVATE and self.bindings.identity:
+            domain, _, object_id = entity_id.partition(".")
+            return (
+                domain in PRIVATE_ENTITY_DOMAINS
+                and not object_id.startswith("mammamiradio")
+                and any(row.entity_id == entity_id for row in self.bindings.entities)
+            )
+        return False
 
     @property
     def identity(self) -> str:
@@ -105,11 +180,13 @@ class HomeAuthorization:
 
     @property
     def allows_household_moments(self) -> bool:
-        return self.mode is HomeAuthorizationMode.LEGACY and bool(self.bindings.identity)
+        return self.mode in {HomeAuthorizationMode.LEGACY, HomeAuthorizationMode.PRIVATE} and bool(
+            self.bindings.identity
+        )
 
     @property
     def allows_derived_mood(self) -> bool:
-        return self.mode is HomeAuthorizationMode.LEGACY and bool(self.bindings.identity)
+        return self.allows_household_moments
 
     @property
     def allows_label_generation(self) -> bool:
@@ -142,6 +219,20 @@ class HomeAuthorization:
             if normalized is not None:
                 projected[NARROW_WEATHER_ENTITY_ID] = normalized
                 sources[NARROW_WEATHER_ENTITY_ID] = source_id
+
+        if self.mode is HomeAuthorizationMode.PRIVATE:
+            for entity_id, state_data in states.items():
+                if not self.permits_household_entity(entity_id):
+                    continue
+                selected = _private_state(entity_id, state_data)
+                if selected is None:
+                    continue
+                # Avoid showing the same explicitly mapped sun/weather twice.
+                for synthetic_id, source_id in list(sources.items()):
+                    if source_id == entity_id:
+                        projected.pop(synthetic_id, None)
+                        sources.pop(synthetic_id, None)
+                projected[entity_id] = selected
 
         return AuthorizedHomeProjection(states=projected, ambient_sources=sources)
 

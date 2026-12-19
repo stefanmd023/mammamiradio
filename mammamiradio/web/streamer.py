@@ -134,7 +134,7 @@ from mammamiradio.core.spoken_assets import (
     is_approved_packaged_audio_asset,
     is_approved_spoken_asset,
 )
-from mammamiradio.home.authorization import HomeAuthorization
+from mammamiradio.home.authorization import HomeAuthorization, HomeAuthorizationMode
 from mammamiradio.home.catalog import (
     drain_invalidated_label_generation,
     generation_in_progress,
@@ -4990,8 +4990,10 @@ def _clear_global_home_context_runtime_state(state: StationState):
     state.ha_ritual_matches = []
     state.ha_ritual_recipe_audit = []
     state.ha_first_home_context_moment_fired = False
+    authorization = state.home_authorization or HomeAuthorization.narrow()
     state.home_context_director = HomeContextDirector(
-        bindings=(state.home_authorization or HomeAuthorization.narrow()).bindings
+        bindings=authorization.bindings,
+        private_appliances=authorization.mode is HomeAuthorizationMode.PRIVATE,
     )
     state.ha_context_refresh_in_flight = False
     state.ha_context_refresh_active_foreground_timed_out = False
@@ -5103,6 +5105,8 @@ def _setup_projection(request: Request, *, force_refresh: bool = False) -> dict[
             and not getattr(request.app.state, "home_narrow_audio_confirmed", False)
         ),
     }
+    if state.home_authorization and state.home_authorization.mode is HomeAuthorizationMode.PRIVATE:
+        setup["guided_setup"]["home_context"]["compatibility"]["scope"] = "private"
     setup["guided_setup"]["first_listen"]["bootstrap_ready"] = _first_listen_bootstrap_ready(request.app.state)
     setup["guided_setup"]["first_listen"]["receipt_recovery"] = _pending_receipt_recovery(request.app.state)
     return {
@@ -12237,7 +12241,8 @@ def _public_status_payload(request: Request) -> dict:
     ha_capable = bool(config.ha_token and config.homeassistant.enabled and config.homeassistant.context_enabled)
     moment_store = getattr(state, "moment_store", None)
     authorization = state.home_authorization or HomeAuthorization.narrow()
-    if ha_capable and moment_store is not None and authorization.allows_household_moments:
+    private_context = authorization.mode is HomeAuthorizationMode.PRIVATE
+    if ha_capable and moment_store is not None and authorization.allows_household_moments and not private_context:
         try:
             _ns_meta = (state.now_streaming or {}).get("metadata") or {}
             _active_ids = {str(_ns_meta.get(_key) or "") for _key in ("ritual_moment_id", "gag_moment_id")} - {""}
@@ -12245,7 +12250,11 @@ def _public_status_payload(request: Request) -> dict:
         except Exception:  # pragma: no cover - receipts must never break status
             logger.debug("Moment receipt public rows failed", exc_info=True)
             recent_moments = []
-    if config.homeassistant.context_enabled and (state.ha_context or state.ha_ritual_public_families or recent_moments):
+    if (
+        config.homeassistant.context_enabled
+        and not private_context
+        and (state.ha_context or state.ha_ritual_public_families or recent_moments)
+    ):
         ha_moments = {
             "connected": True,
             "mood": state.ha_home_mood or None,

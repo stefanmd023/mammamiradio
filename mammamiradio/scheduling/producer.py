@@ -6408,7 +6408,8 @@ async def _run_producer_inner(
                             for muted_id in muted_ids:
                                 _timer_old_states.pop(muted_id, None)
                             for eid in _timer_entity_ids:
-                                if eid in muted_ids:
+                                authorization = state.home_authorization or HomeAuthorization.narrow()
+                                if eid in muted_ids or not authorization.permits_household_entity(eid):
                                     continue
                                 r = await client.get(f"{base}/api/states/{eid}", headers=headers)
                                 if (
@@ -6999,7 +7000,7 @@ async def _run_producer_inner(
             ][:8]
             state.ha_ritual_recipe_audit = list(getattr(ha_cache, "ritual_recipe_audit", []) or [])[:16]
             raw_states = getattr(ha_cache, "raw_states", {})
-            if isinstance(raw_states, dict) and home_authorization.mode is not HomeAuthorizationMode.NARROW:
+            if isinstance(raw_states, dict) and home_authorization.allows_label_generation:
                 # Fail-soft: scheduling does synchronous preflight work before
                 # creating the background task; an exception here must never
                 # stop segment production (INSTANT AUDIO).

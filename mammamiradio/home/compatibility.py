@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from mammamiradio.home.authorization import HomeAuthorization
+from mammamiradio.home.authorization import HomeAuthorization, HomeAuthorizationMode
 from mammamiradio.home.bindings import HomeBindings
 from mammamiradio.home.consent import load_ambient_consent
 from mammamiradio.home.migration import (
     load_legacy_home_database_preflight_v1,
     load_legacy_home_preflight_v1,
 )
+from mammamiradio.home.private_context import load_private_authorization
 from mammamiradio.home.profile import resume_home_profile_v1
 
 
@@ -38,7 +39,19 @@ class HomeCompatibility:
 
 
 def read_home_compatibility(state_dir: Path, db_path: Path) -> HomeCompatibility:
-    """A permanent ambient cap wins over every later profile restoration."""
+    """Resolve upstream consent first, then the explicit fork-only operator grant."""
+    result = _read_upstream_compatibility(state_dir, db_path)
+    if result.resolved and result.authorization.mode is HomeAuthorizationMode.NARROW:
+        private = load_private_authorization(state_dir)
+        if private is not None:
+            # Do not alter the consent receipt, legacy evidence, or its status.
+            # A revoked/ungranted choice still blocks live Home use.
+            return replace(result, authorization=private)
+    return result
+
+
+def _read_upstream_compatibility(state_dir: Path, db_path: Path) -> HomeCompatibility:
+    """A permanent ambient cap wins over every later legacy profile restoration."""
     consent = load_ambient_consent(db_path)
     if not consent.readable:
         return HomeCompatibility(HomeAuthorization.narrow(), "unavailable")

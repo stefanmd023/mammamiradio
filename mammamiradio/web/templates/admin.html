@@ -6452,7 +6452,10 @@ function renderHomeCompatibilityNotice(projection){
       needs_consent:'Home stays private. Confirm the sound, then preview daylight and weather to share just those details. Eligible installations can recover matching private evidence; other older installations need later Home Profile support for broader Home moments.',
       ambient:'This installation shares only daylight and weather. Keeping Home private revokes access; the narrow scope stays in place.'
     };
-    const message=notices[compatibility.status]||'';
+    const privateScope=compatibility.scope==='private';
+    const message=privateScope
+      ? 'This fork has a locally selected Home mapping. Preview the selected devices before enabling Home; keeping Home private stops sharing. The radio audio can mention approved devices.'
+      : (notices[compatibility.status]||'');
     if(homeNotice.textContent!==message)homeNotice.textContent=message;
     homeNotice.hidden=!homeNotice.textContent;
   }

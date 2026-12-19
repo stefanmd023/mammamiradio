@@ -43,7 +43,7 @@ from mammamiradio.core.logging_setup import configure_logging, stamp_uvicorn_han
 from mammamiradio.core.models import GenerationWasteReason, PlaylistSource, SourceReadinessEvidence, StationState
 from mammamiradio.core.sync import init_db
 from mammamiradio.home.atomic_json import prune_stale_atomic_json_tmp_files
-from mammamiradio.home.authorization import HomeAuthorization
+from mammamiradio.home.authorization import HomeAuthorization, HomeAuthorizationMode
 from mammamiradio.home.compatibility import HomeCompatibility, read_home_compatibility
 from mammamiradio.home.context_director import HomeContextDirector
 from mammamiradio.home.entity_policy import muted_entity_ids, policy_path
@@ -627,8 +627,19 @@ async def startup():
             if state.home_ambient_consent_required and not state.home_ambient_consent_granted:
                 state.home_compatibility_status = "needs_consent"
             state.home_context_policy_generation += 1
-            state.home_context_director = HomeContextDirector(bindings=home_compatibility.authorization.bindings)
-            state.evening_ledger.bindings = home_compatibility.authorization.bindings
+            authorization = home_compatibility.authorization
+            private = authorization.mode is HomeAuthorizationMode.PRIVATE
+            state.home_context_director = HomeContextDirector(
+                bindings=authorization.bindings, private_appliances=private
+            )
+            state.evening_ledger.bindings = authorization.bindings
+            if private:
+                # A changed local mapping cannot revive stale running jokes
+                # about entities that are no longer approved.
+                for entity_id in {bucket.entity_id for bucket in state.evening_ledger.buckets.values()}:
+                    if not authorization.permits_household_entity(entity_id):
+                        state.evening_ledger.purge_entity(entity_id)
+                logger.info("Explicit private Home mapping adopted; normal context choice and hard mutes still apply")
             invalidate_all_home_context()
             app.state.home_context_preview_proof = None
             app.state.home_narrow_audio_confirmed = False

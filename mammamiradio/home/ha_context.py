@@ -2151,6 +2151,15 @@ def _project_home_context(projection_input: _HomeContextProjectionInput) -> _Hom
         if synthetic_id not in projected_muted
     }
 
+    # Locally selected entities must pass the normal filter even for matchers
+    # (which intentionally consume pre-filter states in the upstream legacy lane).
+    if active_authorization.mode is HomeAuthorizationMode.PRIVATE:
+        authorized_entity_map = {
+            entity_id: filtered
+            for entity_id, state_data in authorized_entity_map.items()
+            if (filtered := _filter_state(entity_id, state_data, denylist_hits)) is not None
+        }
+
     radio_events: list[RadioEventMatch] = []
     if active_authorization.allows_household_moments and projection_input.radio_event_rules:
         try:
@@ -2194,11 +2203,15 @@ def _project_home_context(projection_input: _HomeContextProjectionInput) -> _Hom
     else:
         ritual_recipe_state_baseline = {}
 
-    relevant = {
-        entity_id: filtered
-        for entity_id, state_data in authorized_entity_map.items()
-        if (filtered := _filter_state(entity_id, state_data, denylist_hits)) is not None
-    }
+    relevant = (
+        authorized_entity_map
+        if active_authorization.mode is HomeAuthorizationMode.PRIVATE
+        else {
+            entity_id: filtered
+            for entity_id, state_data in authorized_entity_map.items()
+            if (filtered := _filter_state(entity_id, state_data, denylist_hits)) is not None
+        }
+    )
     if muted_present or projected_muted:
         denylist_hits["user_muted"] = denylist_hits.get("user_muted", 0) + len(muted_present | projected_muted)
     old_states = {

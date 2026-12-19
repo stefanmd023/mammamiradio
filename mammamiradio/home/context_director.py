@@ -210,7 +210,7 @@ class PromptFact:
 class _Candidate:
     entity_id: str
     topic_key: str
-    source: Literal["weather", "climate", "temperature", "vacuum", "sun", "coffee", "coffee_joke", "presence"]
+    source: Literal["weather", "climate", "temperature", "vacuum", "sun", "coffee", "coffee_joke", "presence", "appliance"]
     score: float
     fingerprint: str
     prompt: str
@@ -267,10 +267,12 @@ class HomeContextDirector:
         self,
         *,
         bindings: HomeBindings = EMPTY_HOME_BINDINGS,
+        private_appliances: bool = False,
         clock: Callable[[], float] | None = None,
         id_factory: Callable[[], str] | None = None,
     ) -> None:
         self._bindings = bindings
+        self._private_appliances = private_appliances
         self._clock = clock or time.time
         self._id_factory = id_factory or (lambda: uuid.uuid4().hex)
         self._policy_revision = 0
@@ -333,7 +335,10 @@ class HomeContextDirector:
             if _is_personal_moment_eligible(observation):
                 eligible_presence_ids.add(observation.entity_id)
             candidate = _candidate_for(
-                observation, allow_presence=observation.entity_id in opt_ins, bindings=self._bindings
+                observation,
+                allow_presence=observation.entity_id in opt_ins,
+                bindings=self._bindings,
+                private_appliances=self._private_appliances,
             )
             if candidate is None:
                 continue
@@ -686,7 +691,11 @@ class HomeContextDirector:
 
 
 def _candidate_for(
-    observation: DirectorObservation, *, allow_presence: bool, bindings: HomeBindings = EMPTY_HOME_BINDINGS
+    observation: DirectorObservation,
+    *,
+    allow_presence: bool,
+    bindings: HomeBindings = EMPTY_HOME_BINDINGS,
+    private_appliances: bool = False,
 ) -> _Candidate | None:
     """Return a deny-by-default candidate with controlled Italian prompt copy."""
 
@@ -827,6 +836,29 @@ def _candidate_for(
                 "Non nominare persone, stanze, dispositivi o fonti tecniche."
             ),
         )
+    # Only the fork's explicit operator mapping may add appliance cues. The
+    # state vocabulary is fixed; raw sensor text, person/device tracking and
+    # media titles never become casual facts through this extension.
+    if private_appliances and observation.domain in {
+        "switch", "light", "fan", "input_boolean", "humidifier", "timer", "media_player",
+    }:
+        label = bindings.labels_it.get(observation.entity_id, "")
+        state_it = {
+            "on": "attivo", "off": "spento", "active": "attivo", "idle": "in attesa",
+            "paused": "in pausa", "playing": "in riproduzione", "standby": "in attesa",
+        }.get(observation.state)
+        if label and state_it:
+            return _candidate(
+                observation,
+                topic_key=f"ambient.appliance.{observation.entity_id}",
+                source="appliance",
+                discrete_state=observation.state,
+                fingerprint_parts=("appliance", observation.state),
+                prompt=(
+                    f"Usa al massimo una nota di casa, solo se naturale: {label} è {state_it}. "
+                    "Non citare fonti tecniche e non aggiungere dettagli non forniti."
+                ),
+            )
     return None
 
 
@@ -850,7 +882,7 @@ def _candidate(
     observation: DirectorObservation,
     *,
     topic_key: str,
-    source: Literal["weather", "climate", "temperature", "vacuum", "sun", "coffee", "coffee_joke", "presence"],
+    source: Literal["weather", "climate", "temperature", "vacuum", "sun", "coffee", "coffee_joke", "presence", "appliance"],
     discrete_state: str,
     fingerprint_parts: tuple[str, ...],
     prompt: str,
