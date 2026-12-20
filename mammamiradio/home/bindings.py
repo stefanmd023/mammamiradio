@@ -21,6 +21,17 @@ class HomeEntity:
 
 
 @dataclass(frozen=True)
+class HomeStateMeaning:
+    """Operator-approved meaning of one exact categorical HA state."""
+
+    entity_id: str
+    raw_state: str
+    label_it: str
+    label_en: str
+    casual: bool = True
+
+
+@dataclass(frozen=True)
 class HomeTrigger:
     entity_id: str
     state: str
@@ -47,6 +58,18 @@ class HomeBindings:
     thresholds: tuple[HomeThreshold, ...] = field(default=(), repr=False)
     resident_returns: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     coffee_entities: tuple[str, ...] = field(default=(), repr=False)
+    state_meanings: tuple[HomeStateMeaning, ...] = field(default=(), repr=False)
+
+    def has_state_map(self, entity_id: str) -> bool:
+        return any(row.entity_id == entity_id for row in self.state_meanings)
+
+    def state_meaning(self, entity_id: str, raw_state: str, *, normalized: bool = False) -> HomeStateMeaning | None:
+        # The director receives already-projected, lowercased observations.
+        return next((
+            row for row in self.state_meanings
+            if row.entity_id == entity_id
+            and (row.raw_state.lower() if normalized else row.raw_state) == raw_state
+        ), None)
 
     @classmethod
     def from_document(cls, document: dict[str, Any], *, identity: str) -> HomeBindings:

@@ -10,6 +10,8 @@ from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from mammamiradio.home.bindings import EMPTY_HOME_BINDINGS, HomeBindings
+
 EVENT_BUFFER_SIZE = 20
 EVENT_RETENTION_SECONDS = 30 * 60
 EVENT_SUMMARY_LIMIT = 5
@@ -34,6 +36,8 @@ class HomeEvent:
     # buckets so a Moment Receipt built at offer time knows which ritual family
     # it belongs to — the recipe match object itself is gone by then.
     ritual_family: str = ""
+    mapped_old_state_en: str = ""
+    mapped_new_state_en: str = ""
 
     def age_seconds(self, *, now: float | None = None) -> float:
         ref_now = time.time() if now is None else now
@@ -52,8 +56,8 @@ class HomeEvent:
     ) -> str:
         minutes_ago = max(1, round(self.age_seconds(now=now) / 60))
         label_en = entity_labels_en.get(self.entity_id, self.label)
-        old_en = state_translations_en.get(self.raw_old_state, self.raw_old_state or self.old_state)
-        new_en = state_translations_en.get(self.raw_new_state, self.raw_new_state or self.new_state)
+        old_en = self.mapped_old_state_en or state_translations_en.get(self.raw_old_state, self.raw_old_state or self.old_state)
+        new_en = self.mapped_new_state_en or state_translations_en.get(self.raw_new_state, self.raw_new_state or self.new_state)
         return f"- {label_en}: {old_en} → {new_en} ({minutes_ago} min ago)"
 
 
@@ -77,6 +81,7 @@ def diff_states(
     *,
     entity_labels: Mapping[str, str],
     state_translations: Mapping[str, str],
+    bindings: HomeBindings = EMPTY_HOME_BINDINGS,
     now: float | None = None,
     max_age_seconds: float = EVENT_RETENTION_SECONDS,
     max_events: int = EVENT_BUFFER_SIZE,
@@ -106,8 +111,12 @@ def diff_states(
         if not label:
             continue
         # Translate states; pass through raw values (e.g., numeric power sensor readings)
-        old_state = state_translations.get(old_raw, old_raw)
-        new_state = state_translations.get(new_raw, new_raw)
+        old_meaning = bindings.state_meaning(entity_id, old_raw)
+        new_meaning = bindings.state_meaning(entity_id, new_raw)
+        if bindings.has_state_map(entity_id) and (old_meaning is None or new_meaning is None):
+            continue
+        old_state = old_meaning.label_it if old_meaning else state_translations.get(old_raw, old_raw)
+        new_state = new_meaning.label_it if new_meaning else state_translations.get(new_raw, new_raw)
 
         events.append(
             HomeEvent(
@@ -118,6 +127,8 @@ def diff_states(
                 timestamp=ref_now,
                 raw_old_state=old_raw,
                 raw_new_state=new_raw,
+                mapped_old_state_en=old_meaning.label_en if old_meaning else "",
+                mapped_new_state_en=new_meaning.label_en if new_meaning else "",
             )
         )
 

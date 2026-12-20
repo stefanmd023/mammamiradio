@@ -701,6 +701,40 @@ def _candidate_for(
 
     if not _valid_observation(observation):
         return None
+    if private_appliances and bindings.has_state_map(observation.entity_id):
+        meaning = bindings.state_meaning(observation.entity_id, observation.state, normalized=True)
+        if not meaning or not meaning.casual:
+            return None
+        # Do not bypass the separate consent gate for classified presence sensors.
+        if observation.domain == "binary_sensor" and observation.device_class in PRESENCE_DEVICE_CLASSES:
+            if not allow_presence or not observation.area or observation.state not in {"on", "occupied"}:
+                return None
+            return _candidate(
+                observation,
+                topic_key=f"ambient.presence.{observation.entity_id}",
+                source="presence",
+                discrete_state=observation.state,
+                fingerprint_parts=("presence", observation.state),
+                prompt=(
+                    "Usa al massimo una nota di casa, solo se naturale: "
+                    "c'è un po' di attività in una stanza. "
+                    "Non nominare persone, stanze, dispositivi o fonti tecniche."
+                ),
+            )
+        label = bindings.labels_it.get(observation.entity_id, "")
+        if not label:
+            return None
+        return _candidate(
+            observation,
+            topic_key=f"ambient.appliance.{observation.entity_id}",
+            source="appliance",
+            discrete_state=observation.state,
+            fingerprint_parts=("mapped", observation.state),
+            prompt=(
+                f"Usa al massimo una nota di casa, solo se naturale: {label}: {meaning.label_it}. "
+                "Non citare fonti tecniche e non aggiungere dettagli non forniti."
+            ),
+        )
     if observation.domain == "weather":
         condition = _WEATHER_STATES.get(observation.state)
         if condition is None or observation.temperature_c is None:

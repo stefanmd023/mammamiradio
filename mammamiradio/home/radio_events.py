@@ -14,6 +14,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
 from mammamiradio.core.config import RadioEventRule
+from mammamiradio.home.bindings import EMPTY_HOME_BINDINGS, HomeBindings
 from mammamiradio.home.ha_enrichment import HomeEvent
 
 DENIED_DEVICE_CLASSES = {"signal_strength", "timestamp", "battery"}
@@ -89,6 +90,7 @@ def match_radio_events(
     *,
     now: float | None = None,
     cooldowns: MutableMapping[str, float] | None = None,
+    bindings: HomeBindings = EMPTY_HOME_BINDINGS,
 ) -> list[RadioEventMatch]:
     """Return configured event matches between the previous baseline and now.
 
@@ -118,6 +120,12 @@ def match_radio_events(
             if transition is None:
                 continue
             old_raw, new_raw = transition
+            old_meaning = new_meaning = None
+            if rule.trigger == "state" and bindings.has_state_map(entity_id):
+                old_meaning = bindings.state_meaning(entity_id, str(old_raw))
+                new_meaning = bindings.state_meaning(entity_id, str(new_raw))
+                if old_meaning is None or new_meaning is None:
+                    continue
             matches.append(
                 RadioEventMatch(
                     rule_id=rule.id,
@@ -126,11 +134,13 @@ def match_radio_events(
                     event=HomeEvent(
                         entity_id=entity_id,
                         label=rule.label or rule.id,
-                        old_state=_safe_value(old_raw),
-                        new_state=_safe_value(new_raw),
+                        old_state=old_meaning.label_it if old_meaning else _safe_value(old_raw),
+                        new_state=new_meaning.label_it if new_meaning else _safe_value(new_raw),
                         timestamp=ref_now,
                         raw_old_state=_safe_value(old_raw),
                         raw_new_state=_safe_value(new_raw),
+                        mapped_old_state_en=old_meaning.label_en if old_meaning else "",
+                        mapped_new_state_en=new_meaning.label_en if new_meaning else "",
                         force_gag_candidate=rule.mode == "gag",
                         gag_cooldown_seconds=float(rule.cooldown_seconds) if rule.mode == "gag" else 0.0,
                     ),

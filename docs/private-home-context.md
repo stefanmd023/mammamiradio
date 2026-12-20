@@ -44,10 +44,56 @@ listeners who may hear the approved household information.
 All mapped entities are explicitly approved for the station to use as Home context.
 A string ID is shorthand for a row with an ID-derived label, a unique default role
 and bronze priority. Object rows accept optional `label`, `label_en`, `label_it`,
-`role` and `priority` (gold, silver, bronze). Roles must be unique.
+`role`, `priority` (gold, silver, bronze) and `state_map`. Roles must be unique.
 The file accepts 1–250 entities, no glob patterns. Unknown fields, duplicate IDs
 or roles, disallowed domains, malformed files, insecure permissions and symlinks
 fall back to the original authorization.
+
+### Explicit categorical state meanings
+
+Use `state_map` when an entity has installation-specific categorical values.
+For example (fictional entity):
+
+```json
+{
+  "entity_id": "input_select.example_appliance",
+  "label_en": "Appliance",
+  "label_it": "Elettrodomestico",
+  "state_map": {
+    "Waiting": {
+      "label_en": "Items are waiting",
+      "label_it": "Oggetti in attesa"
+    },
+    "Running": {
+      "label_en": "Cycle in progress",
+      "label_it": "Ciclo in corso"
+    },
+    "off": {
+      "label_en": "Inactive",
+      "label_it": "Inattivo",
+      "casual": false
+    }
+  }
+}
+```
+
+All `input_select` entities require a map. Maps are also supported for
+`sensor`, `binary_sensor`, `input_boolean` and `switch`. Each may define up
+to 32 exact, case-sensitive simple state tokens (letters, digits, underscore
+or hyphen; case-insensitive duplicates are rejected). Unknown, unavailable
+and none cannot be mapped. Unmapped states never enter the private projection,
+even if they were otherwise supported. Use either a string label (both
+languages) or an object with bilingual labels and optional boolean `casual`.
+Keep meanings short, factual and free from personal identifiers.
+
+The mapped meaning is used in the ordinary context summary, recent state changes,
+English event preview, configured state-transition radio events, and casual
+director cues. `casual: false` disables the director cue for that state only;
+it does not mute the entity or hide it from the summary, events or other
+explicit rules. Classified presence sensors still require the existing separate
+personal-moment opt-in for casual presence cues. A changed mapping changes the
+binding identity; restart after editing to adopt it cleanly. Existing version 1
+rows without mappings keep their prior behavior.
 
 4. In Portainer, keep your current HA connection and provider settings. Add:
 
@@ -93,9 +139,10 @@ on restart, so remove or set the master flag false to keep it disabled durably.
 No cameras, device trackers, people, alarms, locks, scripts, automations,
 free-text helpers or other unapproved domains are admitted. The first version
 accepts switches, lights, fans, humidifiers, input booleans, timers, media players,
-vacuum/climate/weather/sun entities and selected binary/numeric sensors.
-Textual sensor readings outside a small appliance-state vocabulary and media
-titles/artists are withheld. Location, credentials and arbitrary attributes are
+vacuum/climate/weather/sun entities, selected binary/numeric sensors, and
+explicitly mapped input selects and categorical sensors. Textual sensor readings
+outside the fixed appliance-state vocabulary or an exact operator-specified
+state map, and media titles/artists, are withheld. Location, credentials and arbitrary attributes are
 not forwarded through the private projection. Presence sensors remain subject to
 the existing personal-moment controls for casual director facts; only explicitly
 approved entities should be placed in the file at all.

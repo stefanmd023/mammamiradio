@@ -49,7 +49,7 @@ _DAYLIGHT_STATES = frozenset({"above_horizon", "below_horizon"})
 # identity, tracking, security or free-text domains. Unknown domains fail closed.
 PRIVATE_ENTITY_DOMAINS = frozenset({
     "binary_sensor", "climate", "fan", "humidifier", "input_boolean", "light",
-    "media_player", "sensor", "sun", "switch", "timer", "vacuum", "weather",
+    "media_player", "sensor", "sun", "switch", "timer", "vacuum", "weather", "input_select",
 })
 _PRIVATE_STATES = frozenset({
     "on", "off", "active", "idle", "paused", "playing", "standby", "buffering",
@@ -62,7 +62,7 @@ _PRIVATE_ATTRIBUTES = frozenset({
 })
 
 
-def _private_state(entity_id: str, data: object) -> dict | None:
+def _private_state(entity_id: str, data: object, bindings: HomeBindings) -> dict | None:
     """Select bounded state/attributes before any event or prompt consumer."""
     if not isinstance(data, dict):
         return None
@@ -74,7 +74,12 @@ def _private_state(entity_id: str, data: object) -> dict | None:
     if attrs is not None and not isinstance(attrs, dict):
         return None
     attrs = attrs or {}
-    if domain == "weather":
+    if bindings.has_state_map(entity_id):
+        if bindings.state_meaning(entity_id, state) is None:
+            return None
+    elif domain == "input_select":
+        return None
+    elif domain == "weather":
         if state not in _WEATHER_FAMILIES:
             return None
     elif domain == "sun":
@@ -224,7 +229,7 @@ class HomeAuthorization:
             for entity_id, state_data in states.items():
                 if not self.permits_household_entity(entity_id):
                     continue
-                selected = _private_state(entity_id, state_data)
+                selected = _private_state(entity_id, state_data, self.bindings)
                 if selected is None:
                     continue
                 # Avoid showing the same explicitly mapped sun/weather twice.

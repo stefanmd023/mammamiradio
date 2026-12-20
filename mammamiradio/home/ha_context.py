@@ -731,6 +731,10 @@ def _format_state(
     if state in ("unavailable", "unknown"):
         return None
 
+    if bindings.has_state_map(entity_id):
+        meaning = bindings.state_meaning(entity_id, state)
+        return f"{label}: {meaning.label_it}" if meaning else None
+
     # Weather gets special treatment — include temperature and condition.
     # ``weather.*`` publishes ``temperature_unit``, so the unit is required here
     # exactly as it is for the forecast arcs: a temperature we cannot convert is
@@ -2169,6 +2173,7 @@ def _project_home_context(projection_input: _HomeContextProjectionInput) -> _Hom
                 authorized_entity_map,
                 now=timestamp,
                 cooldowns=dict(projection_input.radio_event_cooldowns),
+                bindings=active_authorization.bindings,
             )
         except Exception:
             warnings.append("radio_event_match_failed")
@@ -2230,6 +2235,7 @@ def _project_home_context(projection_input: _HomeContextProjectionInput) -> _Hom
             old_events,
             entity_labels=labels_it,
             state_translations=STATE_TRANSLATIONS,
+            bindings=active_authorization.bindings,
             now=timestamp,
         )
         if active_authorization.allows_household_moments

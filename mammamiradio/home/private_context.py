@@ -12,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from mammamiradio.home.authorization import PRIVATE_ENTITY_DOMAINS, HomeAuthorization
-from mammamiradio.home.bindings import HomeBindings, HomeEntity
+from mammamiradio.home.bindings import HomeBindings, HomeEntity, HomeStateMeaning
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,41 @@ _MAX_ENTITIES = 250
 _ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 _ROLE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _PRIORITIES = frozenset({"gold", "silver", "bronze"})
-_ROW_KEYS = frozenset({"entity_id", "role", "priority", "label", "label_en", "label_it"})
+_ROW_KEYS = frozenset({"entity_id", "role", "priority", "label", "label_en", "label_it", "state_map"})
+_STATE_MAP_DOMAINS = frozenset({"binary_sensor", "input_boolean", "input_select", "sensor", "switch"})
+_STATE_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MAX_STATES = 32
+
+
+def _state_meanings(entity_id: str, domain: str, row: dict) -> list[HomeStateMeaning]:
+    if "state_map" not in row:
+        if domain == "input_select":
+            raise ValueError("input_select requires an explicit state_map")
+        return []
+    state_map = row["state_map"]
+    if domain not in _STATE_MAP_DOMAINS or not isinstance(state_map, dict) or not 1 <= len(state_map) <= _MAX_STATES:
+        raise ValueError("invalid state_map")
+    meanings = []
+    normalized = set()
+    for raw, meaning in state_map.items():
+        if (
+            not isinstance(raw, str) or not _STATE_TOKEN.fullmatch(raw)
+            or raw.lower() in {"unknown", "unavailable", "none"} | normalized
+        ):
+            raise ValueError("invalid or ambiguous state token")
+        normalized.add(raw.lower())
+        if isinstance(meaning, str):
+            meaning = {"label": meaning}
+        if not isinstance(meaning, dict) or set(meaning) - {"label", "label_en", "label_it", "casual"}:
+            raise ValueError("invalid state meaning")
+        default = meaning.get("label")
+        label_en = _label(meaning.get("label_en", default))
+        label_it = _label(meaning.get("label_it", default))
+        casual = meaning.get("casual", True)
+        if type(casual) is not bool:
+            raise ValueError("invalid casual flag")
+        meanings.append(HomeStateMeaning(entity_id, raw, label_it, label_en, casual))
+    return meanings
 
 
 def _label(value: object) -> str:
@@ -47,6 +81,7 @@ def parse_private_bindings(document: object) -> HomeBindings:
     ):
         raise ValueError("invalid private mapping document")
     entities: list[HomeEntity] = []
+    meanings: list[HomeStateMeaning] = []
     ids: set[str] = set()
     roles: set[str] = set()
     for entry in document["entities"]:
@@ -77,14 +112,19 @@ def parse_private_bindings(document: object) -> HomeBindings:
         label_en = _label(row.get("label_en", label))
         label_it = _label(row.get("label_it", label))
         entities.append(HomeEntity(entity_id, role, priority, label_it, label_en))
+        meanings.extend(_state_meanings(entity_id, domain, row))
         ids.add(entity_id)
         roles.add(role)
     ordered = tuple(sorted(entities, key=lambda row: row.entity_id))
     # Binding identity changes whenever selected states, roles or labels change.
-    canonical = json.dumps([asdict(row) for row in ordered], sort_keys=True, ensure_ascii=False)
+    ordered_meanings = tuple(sorted(meanings, key=lambda row: (row.entity_id, row.raw_state)))
+    canonical_data = [asdict(row) for row in ordered]
+    if ordered_meanings:
+        canonical_data = {"entities": canonical_data, "state_meanings": [asdict(row) for row in ordered_meanings]}
+    canonical = json.dumps(canonical_data, sort_keys=True, ensure_ascii=False)
     identity = "operator-" + hashlib.sha256(canonical.encode()).hexdigest()
     coffee = tuple(row.entity_id for row in ordered if row.role in {"coffee_switch", "coffee_power", "coffee_joke"})
-    return HomeBindings(identity=identity, entities=ordered, coffee_entities=coffee)
+    return HomeBindings(identity=identity, entities=ordered, coffee_entities=coffee, state_meanings=ordered_meanings)
 
 
 def load_private_authorization(state_dir: Path) -> HomeAuthorization | None:
