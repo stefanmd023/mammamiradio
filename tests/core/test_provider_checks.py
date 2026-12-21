@@ -155,7 +155,7 @@ async def test_openai_chat_probe_uses_max_completion_tokens(monkeypatch):
     assert result["providers"]["openai_chat"]["ok"] is True
     assert chat_payloads, "expected at least one chat/completions probe"
     for payload in chat_payloads:
-        assert payload.get("max_completion_tokens") == 1
+        assert payload.get("max_completion_tokens") == 256
         assert "max_tokens" not in payload
 
 

@@ -910,7 +910,9 @@ and `ELEVENLABS_API_KEY`.
 
 - On startup or a key-save when an Anthropic or OpenAI writing key is configured, a single secret-safe
   provider probe (`check_provider_keys`) runs in the background — fire-and-forget, so it
-  never delays boot or the first audio. Anthropic/OpenAI use minimal text probes; Azure Speech
+  never delays boot or the first audio. Anthropic/OpenAI use minimal text probes; the OpenAI
+  probe allows up to 256 completion tokens to avoid false failures caused by an insufficient
+  output budget (including model-internal reasoning). Azure Speech
   and ElevenLabs use voice-list endpoints, not billable synthesis. `POST /api/setup/provider-check`
   also checks voice keys on demand. Boot, save, and operator checks join the same in-flight probe for the
   current keys; a quick save-then-check does not send duplicate provider calls.

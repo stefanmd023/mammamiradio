@@ -55,6 +55,10 @@ jobs:
             -e PYTHON_DOTENV_DISABLED=1 \
             -v "$GITHUB_WORKSPACE/tests/home:/tests/home:ro" \
             mammamiradio:private-ci -m unittest discover -s /tests/home -p 'test_private_context*.py' -v
+          docker run --rm --network none --entrypoint python \
+            -e PYTHON_DOTENV_DISABLED=1 \
+            -v "$GITHUB_WORKSPACE/tests/core:/tests/core:ro" \
+            mammamiradio:private-ci -m unittest discover -s /tests/core -p 'test_private_openai_probe.py' -v
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
