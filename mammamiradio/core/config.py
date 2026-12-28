@@ -32,6 +32,7 @@ from mammamiradio.audio.voice_catalog import EDGE_DEFAULT_FALLBACK_VOICE as _EDG
 from mammamiradio.audio.voice_catalog import is_known_azure_voice, is_known_edge_voice
 from mammamiradio.audio.voice_catalog import is_openai_voice as _looks_like_openai_voice
 from mammamiradio.core.models import HostPersonality, PartyMode, PersonalityAxes
+from mammamiradio.core.tts_settings import CompatibleTTS, apply_settings, root_for
 from mammamiradio.hosts.ad_creative import AdBrand, AdCastReport, AdVoice, CampaignSpine, compile_ad_cast
 
 load_dotenv()
@@ -995,6 +996,8 @@ class StationConfig:
     # during config load because the configured ID wasn't valid for the chosen
     # backend. Empty when all voices passed validation.
     tts_degraded_voices: list[str] = field(default_factory=list)
+    compatible_tts: CompatibleTTS = field(default_factory=CompatibleTTS, repr=False)
+    tts_voice_defaults: dict = field(default_factory=dict, repr=False)
 
     @property
     def ledger_dir(self) -> Path:
@@ -2679,6 +2682,7 @@ def load_config(path: str = "radio.toml") -> StationConfig:
     _normalize_tts_voices(config)
     _compile_ad_cast(config)
     _validate(config)
+    apply_settings(config, CompatibleTTS.load(root_for(config)))
     from mammamiradio.hosts.persona import set_arc_thresholds
 
     set_arc_thresholds(config.persona.arc_thresholds)

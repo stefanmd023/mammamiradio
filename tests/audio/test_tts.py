@@ -5629,3 +5629,23 @@ def test_real_edge_communicate_still_accepts_our_call_shapes():
     signature.bind("Ciao", "it-IT-IsabellaNeural", rate="+0%", pitch="+0Hz", connector=None)
     assert inspect.iscoroutinefunction(Communicate.save)
     inspect.signature(Communicate.save).bind(object(), "out.mp3")
+
+
+@pytest.mark.asyncio
+async def test_compatible_tts_falls_back_to_configured_edge_voice(_mock_all, tmp_path, monkeypatch):
+    from mammamiradio.audio.tts import synthesize
+    from mammamiradio.core.tts_settings import CompatibleTTS
+
+    state = StationState(compatible_tts=CompatibleTTS("http://speech/v1", "model"))
+    monkeypatch.setattr("mammamiradio.audio.tts.synthesize_compatible", AsyncMock(side_effect=RuntimeError("down")))
+    result = await synthesize(
+        "Ciao",
+        "voice-a",
+        tmp_path / "fallback.mp3",
+        engine="openai_compatible",
+        edge_fallback_voice="it-IT-GiuseppeMultilingualNeural",
+        state=state,
+    )
+    assert result.exists()
+    assert _mock_all["Communicate"].call_args[0][1] == "it-IT-GiuseppeMultilingualNeural"
+    assert state.tts_characters == 0

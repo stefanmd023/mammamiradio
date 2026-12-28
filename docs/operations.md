@@ -1327,3 +1327,32 @@ unchanged findings do not add weekly issue comments. The release gate still
 checks review age and pin liveness separately. See [the release
 contract](release-process.md#practical-sequencing-soak-hygiene) for the fields
 and renewal rules.
+
+
+### Custom speech server
+
+In the admin control room, open **Motore → Custom speech server**. Supply the
+OpenAI-compatible API base URL (including its API prefix, typically `/v1`),
+speech model and optional API key. The server must implement
+`POST /audio/speech` with `model`, `input`, `voice` and
+`response_format: mp3`. If it provides `GET /audio/voices`, Discover voices
+offers its voice IDs; otherwise type each ID manually. Preview sends a short
+test to the chosen server without broadcasting it or using an Edge fallback.
+The server must be reachable from the radio container.
+
+Save after choosing the voices for presenters, advertisement voices and
+station imaging. Blank fields retain the station's configured voices. Changes
+apply to new renders; buffered and prerecorded audio is unaffected. Failed
+custom renders fall back to Edge. Custom TTS is not counted in the built-in
+paid-provider estimate.
+
+Mappings are stored by category and exact character name in
+`tts_settings.json` beside the cache directory (`/data/tts_settings.json`
+in the standard container). Renaming a character exposes a new default entry;
+the old mapping is retained. The API key is stored separately in the
+owner-only `tts_secrets.json` in the same directory, not in the settings API
+or in `radio.toml`. Leave the key blank to retain it, select Remove saved API
+key to clear it, or change the URL to discard an old key. Back up these files
+securely, as the secret is plaintext. Only configure trusted speech servers:
+the selected server receives the text to be spoken. Clear both the URL and
+model to disable custom speech without deleting the assignments.

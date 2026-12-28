@@ -9206,3 +9206,60 @@ async def test_playlist_enrich_position_next_inserts_at_front():
     # Priority track must be first in the playlist
     assert app.state.station_state.playlist[0].spotify_id == "priority1"
     assert len(app.state.station_state.playlist) == initial_count + 1
+
+
+@pytest.mark.asyncio
+async def test_compatible_tts_admin_settings_and_preview(tmp_path, monkeypatch):
+    app = _make_test_app()
+    config = app.state.config
+    config.cache_dir = tmp_path / "cache"
+    name = config.hosts[0].name
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/tts/settings",
+            json={
+                "endpoint": "http://speech/v1",
+                "model": "model",
+                "api_key": "sensitive",
+                "assignments": {"hosts": {name: "voice-a"}},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["has_api_key"]
+        assert "sensitive" not in response.text
+        assert config.hosts[0].voice == "voice-a"
+        assert app.state.station_state.compatible_tts.api_key == "sensitive"
+        assert (tmp_path / "tts_settings.json").exists()
+        assert (tmp_path / "tts_secrets.json").exists()
+        response = await client.get("/api/tts/settings")
+        assert "sensitive" not in response.text
+        response = await client.post("/api/tts/settings", json={"assignments": {"hosts": {"not a host": "x"}}})
+        assert response.status_code == 400
+
+        async def mock_preview(settings, text, voice, output):
+            assert settings.api_key == "sensitive"
+            assert voice == "voice-a"
+            output.write_bytes(b"mp3")
+
+        monkeypatch.setattr("mammamiradio.audio.tts.synthesize_compatible", mock_preview)
+        response = await client.post("/api/tts/preview", json={"voice": "voice-a"})
+        assert response.status_code == 200
+        assert response.content == b"mp3"
+        assert response.headers["content-type"] == "audio/mpeg"
+
+
+@pytest.mark.asyncio
+async def test_compatible_tts_routes_require_admin():
+    app = _make_test_app()
+    app.state.config.admin_token = "private-token"
+    transport = httpx.ASGITransport(app=app, client=("203.0.113.1", 12345))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for method, route in [
+            ("GET", "settings"),
+            ("POST", "settings"),
+            ("POST", "voices"),
+            ("POST", "preview"),
+        ]:
+            response = await client.request(method, "/api/tts/" + route)
+            assert response.status_code == 401

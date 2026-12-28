@@ -30,6 +30,7 @@ from mammamiradio.playlist.preferences import preference_score_map, preference_w
 
 if TYPE_CHECKING:
     from mammamiradio.core.listener_truth import HomeReturnAuthority
+    from mammamiradio.core.tts_settings import CompatibleTTS
     from mammamiradio.home.authorization import HomeAuthorization
     from mammamiradio.home.context_director import HomeContextDirector, PromptFact
     from mammamiradio.home.evening_memory import EveningLedger
@@ -1331,6 +1332,7 @@ class ConsumedListenerRequest(TypedDict):
 class StationState:
     """Mutable in-memory state shared by producer and streamer tasks."""
 
+    compatible_tts: CompatibleTTS | None = field(default=None, repr=False, kw_only=True)
     playlist: list[Track] = field(default_factory=list)
     playlist_revision: int = 0
     # Bumped ONLY when the playlist source is replaced (switch_playlist), never

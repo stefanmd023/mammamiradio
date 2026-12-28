@@ -2612,6 +2612,27 @@ body[data-first-listen-entry="complete"] #first-listen-panel{display:none!import
             </div>
             <div id="boundaryImagingCount" style="margin-top:6px;font-family:var(--font-mono);font-size:12px;line-height:1.8;color:var(--cream-dk)">Aired — times this session</div>
           </div>
+          <details id="compatibleTtsPanel" ontoggle="if(this.open)loadCompatibleTts()">
+            <summary class="card-label">Custom speech server</summary>
+            <div style="display:grid;gap:10px;margin:12px 0">
+              <label class="key-field"><span>OpenAI-compatible API base URL</span>
+                <input class="input" id="customTtsUrl" type="url" placeholder="http://your-server:port/v1" autocomplete="off"></label>
+              <label class="key-field"><span>Speech model</span>
+                <input class="input" id="customTtsModel" placeholder="Model name" autocomplete="off"></label>
+              <label class="key-field"><span>API key (optional)</span>
+                <input class="input" id="customTtsKey" type="password" autocomplete="new-password" placeholder="Optional; leave empty to retain existing key"></label>
+              <label><input id="customTtsClearKey" type="checkbox"> Remove saved API key</label>
+              <button type="button" class="btn btn-util" data-stopped-exempt onclick="discoverCompatibleTts(this)">Discover voices</button>
+              <datalist id="customTtsVoices"></datalist>
+              <label class="key-field"><span>Preview text</span>
+                <input class="input" id="customTtsPreviewText" maxlength="300" value="Hello! This is your radio station."></label>
+              <div id="customTtsCast"></div>
+              <audio id="customTtsAudio" controls hidden style="width:100%"></audio>
+              <div style="font-size:12px;color:var(--cream-dk)">Blank voice fields use the station default. Custom voices fall back to Edge if speech fails. Clear the URL and model to disable the custom server without losing assignments.</div>
+              <button type="button" class="btn btn-util" data-stopped-exempt onclick="saveCompatibleTts(this)">Save speech settings</button>
+              <div id="customTtsStatus" role="status" aria-live="polite"></div>
+            </div>
+          </details>
         </div>
 
         <!-- Group 3: Setup (collapsible — auto-collapses when all-ready) -->
@@ -3605,6 +3626,81 @@ async function apiResponse(m,p,b,timeoutMs,headers={}){
   }finally{
     if(deadline)clearTimeout(deadline);
   }
+}
+
+let customTtsLoaded=false, customTtsRows=[], customTtsAudioUrl=null;
+const ttsEl=id=>document.getElementById(id);
+function ttsStatus(message){ttsEl('customTtsStatus').textContent=message;}
+function customTtsConnection(){
+  const body={endpoint:ttsEl('customTtsUrl').value.trim(),model:ttsEl('customTtsModel').value.trim()};
+  const key=ttsEl('customTtsKey').value;
+  if(ttsEl('customTtsClearKey').checked)body.api_key='';
+  else if(key)body.api_key=key;
+  return body;
+}
+async function loadCompatibleTts(){
+  if(customTtsLoaded)return;
+  try{
+    const {response,payload}=await apiResponse('GET','/api/tts/settings',null,10000);
+    if(!response.ok)throw Error('Could not load speech settings');
+    ttsEl('customTtsUrl').value=payload.endpoint;
+    ttsEl('customTtsModel').value=payload.model;
+    ttsEl('customTtsKey').placeholder=payload.has_api_key?'Saved key: leave blank to keep':'Optional API key';
+    const cast=ttsEl('customTtsCast');cast.replaceChildren();customTtsRows=[];
+    const categories={hosts:'Presenters',ads:'Advertisement voices',sweeper:'Station imaging'};
+    for(const [category,title] of Object.entries(categories)){
+      const heading=document.createElement('div');heading.className='card-label';heading.textContent=title;cast.append(heading);
+      for(const row of payload.characters.filter(r=>r.category===category)){
+        const label=document.createElement('label');label.className='key-field';
+        const caption=document.createElement('span');caption.textContent=row.name+' (default: '+row.default_engine+(row.default_voice?' / '+row.default_voice:'')+')';
+        const input=document.createElement('input');input.className='input';input.setAttribute('list','customTtsVoices');input.placeholder='Station default (or enter voice ID)';input.value=row.voice;input.maxLength=256;
+        const preview=document.createElement('button');preview.type='button';preview.className='btn btn-util';preview.dataset.stoppedExempt='';preview.textContent='Preview '+row.name;preview.onclick=()=>previewCompatibleTts(preview,input.value);
+        label.append(caption,input);cast.append(label,preview);
+        customTtsRows.push({row,input});
+      }
+    }
+    customTtsLoaded=true;ttsStatus('');
+  }catch(error){ttsStatus(error.message);}
+}
+async function discoverCompatibleTts(button){
+  button.disabled=true;ttsStatus('Discovering voices…');
+  try{
+    const {response,payload}=await apiResponse('POST','/api/tts/voices',customTtsConnection(),20000);
+    if(!response.ok)throw Error(payload?.detail||'Discovery failed');
+    const list=ttsEl('customTtsVoices');list.replaceChildren();
+    for(const voice of payload.voices){const option=document.createElement('option');option.value=voice;list.append(option);}
+    ttsStatus(payload.voices.length?payload.voices.length+' voices found. Select one or enter an ID manually.':'No voices listed. Enter a voice ID manually.');
+  }catch(error){ttsStatus(error.message);}finally{button.disabled=false;}
+}
+async function previewCompatibleTts(button,voice){
+  if(!voice.trim()){ttsStatus('Choose a custom voice to preview.');return;}
+  button.disabled=true;ttsStatus('Generating preview…');
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),30000);
+  try{
+    const response=await fetch(_base+'/api/tts/preview',{method:'POST',headers:H(),signal:controller.signal,
+      body:JSON.stringify({...customTtsConnection(),voice,text:ttsEl('customTtsPreviewText').value})});
+    if(!response.ok){const payload=await response.json();throw Error(payload.detail||'Preview failed');}
+    const audio=ttsEl('customTtsAudio');
+    if(customTtsAudioUrl)URL.revokeObjectURL(customTtsAudioUrl);
+    customTtsAudioUrl=URL.createObjectURL(await response.blob());audio.src=customTtsAudioUrl;audio.hidden=false;
+    ttsStatus('Preview ready.');audio.play().catch(()=>{});
+  }catch(error){ttsStatus(error.message);}finally{clearTimeout(timer);button.disabled=false;}
+}
+async function saveCompatibleTts(button){
+  if(!customTtsLoaded){ttsStatus('Load the speech settings first.');return;}
+  button.disabled=true;ttsStatus('Saving…');
+  try{
+    const assignments=Object.create(null);
+    for(const {row,input} of customTtsRows){
+      if(!assignments[row.category])assignments[row.category]=Object.create(null);
+      assignments[row.category][row.name]=input.value.trim();
+    }
+    const {response,payload}=await apiResponse('POST','/api/tts/settings',{...customTtsConnection(),assignments},10000);
+    if(!response.ok)throw Error(payload?.detail||'Save failed');
+    ttsEl('customTtsKey').value='';ttsEl('customTtsClearKey').checked=false;
+    ttsEl('customTtsKey').placeholder=payload.has_api_key?'Saved key: leave blank to keep':'Optional API key';
+    ttsStatus('Saved. New speech will use these settings; buffered audio is unchanged.');
+  }catch(error){ttsStatus(error.message);}finally{button.disabled=false;}
 }
 
 function preferenceToast(score,persisted){
