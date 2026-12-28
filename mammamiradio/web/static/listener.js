@@ -361,6 +361,22 @@
       ? _t('provider_reported_notice', 'License information supplied by Jamendo.')
       : _t('normalized_notice', 'Normalized for Mamma Mi Radio.');
     container.appendChild(notice);
+    if (attribution.basis === 'bundled_manifest') {
+      const item = (Array.isArray(state.starterCatalog) ? state.starterCatalog : [])
+        .find((entry) => entry && entry.official_piece_url === attribution.source_url);
+      appendSilenceSkippedNotice(container, item, 'p');
+    }
+  }
+
+  function appendSilenceSkippedNotice(container, item, tag) {
+    if (!item || item.silence_skipped !== true) return;
+    const notice = document.createElement(tag);
+    notice.className = 'mmr-credit-notice';
+    notice.textContent = _t(
+      'silence_skipped_notice',
+      'Shortened by Mamma Mi Radio: an almost silent part of the start or end is skipped.',
+    );
+    container.appendChild(notice);
   }
 
   function catalogAttribution(item) {
@@ -404,9 +420,10 @@
       notice.className = 'mmr-credit-notice';
       notice.textContent = String(item.modification_notice || _t(
         'normalized_notice',
-        'Normalized and transcoded by Mamma Mi Radio; no musical edits.',
+        'Normalized and transcoded by Mamma Mi Radio.',
       )).slice(0, 300);
       row.appendChild(notice);
+      appendSilenceSkippedNotice(row, item, 'span');
       list.appendChild(row);
     });
   }

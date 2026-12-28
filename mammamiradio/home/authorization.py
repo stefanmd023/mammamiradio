@@ -175,10 +175,6 @@ class HomeAuthorization:
             )
         return False
 
-    @property
-    def identity(self) -> str:
-        return f"{self.mode.value}:{self.bindings.identity}"
-
     @classmethod
     def narrow(cls) -> HomeAuthorization:
         return cls(HomeAuthorizationMode.NARROW)

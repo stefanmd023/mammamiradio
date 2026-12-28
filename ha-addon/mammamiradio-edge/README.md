@@ -15,21 +15,30 @@ anything.
 ![The Mamma Mi Radio listener page](https://raw.githubusercontent.com/florianhorner/mammamiradio/main/docs/screenshots/listener.png)
 
 **With no key at all:** twelve credited starter tracks (about 47 minutes,
-offline), 21 prerecorded breaks from Marco and Giulia, 11 finished fictional
-ads, the Modern Night Drive station sound, and your own music from a folder in
-the Home Assistant Media panel. Packaged audio makes no provider call; other
-stock lines can use Edge TTS, which needs no key but does go online.
+offline), 15 prerecorded breaks and 12 recorded news flashes from Marco and
+Giulia, 7 finished fictional ads, the Modern Night Drive station sound, and your
+own music from a folder in the Home Assistant Media panel. Super Italian Mode
+has its own 6 breaks, 12 news flashes and 4 ads. Packaged audio makes no
+provider call; other stock lines can use Edge TTS, which needs no key but does
+go online.
 
 **With an AI key:** Anthropic or OpenAI writes banter, news flashes and ad
 breaks on the fly, billed to your own account, with a running estimate in the
 control room. One ElevenLabs key gives Marco, Giulia and most ad characters the voices from the public
 demos; without it, every voice uses a free voice.
 
-**Your home:** on a new install the house stays off the air until you preview
-what the hosts would get and say yes. Today that is daylight and the weather.
-The laundry and arrival moments in the demo come from broader sharing that a
-later update adds. It is not a voice assistant and does not run household
-automations. No account, no central service, no subscription.
+**Your home:** sharing starts off. Once you hear the station, you can preview
+daylight and weather without a key. Weather needs exactly one unmuted source
+with usable readings. Temperature is rounded to the nearest 5 °C. The preview
+can be empty. If you share, weather can become available later. The hosts
+need a working AI writing connection to mention these details and may not
+use them. You can choose **Keep Home private** instead.
+
+The demo uses invented details to illustrate broader sharing. New installs
+can't announce a finished timer or appliance, or tell you who just got home.
+Only older installs with verified matching records can recover broader access.
+The station isn't a voice assistant and doesn't run household automations.
+No account, no central service, no subscription.
 
 **Speakers:** the stream plays in the browser on the device you use. The
 optional

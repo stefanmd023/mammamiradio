@@ -14,7 +14,7 @@ import re
 import shutil
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -54,7 +54,7 @@ from mammamiradio.audio.normalizer import (
     save_track_metadata,
 )
 from mammamiradio.audio.tts import TTSUnavailableError, synthesize, synthesize_ad, synthesize_dialogue
-from mammamiradio.core.config import RadioEventRule, StationConfig
+from mammamiradio.core.config import AudioSection, RadioEventRule, StationConfig
 from mammamiradio.core.listener_session import (
     ListenerSessionCueClaim,
     ListenerSessionCueState,
@@ -96,6 +96,7 @@ from mammamiradio.core.spoken_assets import (
     declared_spoken_asset_entries,
     is_approved_packaged_audio_asset,
     is_approved_spoken_asset,
+    shipped_host_voices,
 )
 from mammamiradio.home.authorization import (
     HomeAuthorization,
@@ -175,7 +176,12 @@ from mammamiradio.scheduling.queue_mutations import (
     settle_listener_request_queue_dependencies,
 )
 from mammamiradio.scheduling.scheduler import buffered_audio_seconds, next_segment_type
-from mammamiradio.web.mp3_frames import split_mpeg1_l3_handoff
+from mammamiradio.web.mp3_frames import (
+    _parse_mpeg1_l3_header,
+    _skip_id3_and_xing_header,
+    mpeg1_l3_bitrate_kbps,
+    split_mpeg1_l3_handoff,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -885,6 +891,18 @@ def _jamendo_track_from_segment(segment: Segment) -> Track:
     )
 
 
+@dataclass(frozen=True, repr=False)
+class _MusicPlaybackAdmission:
+    state: StationState
+    reservation_id: str
+    provider_start: Callable[[], bool] | None
+
+    def __call__(self) -> bool:
+        if self.provider_start is not None and self.provider_start() is not True:
+            return False
+        return self.state.commit_music_admission(self.reservation_id)
+
+
 def _reserve_music_segment(state: StationState, track: Track, segment: Segment) -> None:
     """Bind queue reservation accounting to the segment playback lifecycle."""
     reservation_id = str(segment.metadata.get("queue_id") or "").strip()
@@ -900,11 +918,6 @@ def _reserve_music_segment(state: StationState, track: Track, segment: Segment) 
     if not state.reserve_music_admission(reservation_id, track):
         raise RuntimeError("music queue reservation rejected")
 
-    def _admit_playback() -> bool:
-        if provider_start is not None and provider_start() is not True:
-            return False
-        return state.commit_music_admission(reservation_id)
-
     def _release_reservation() -> None:
         try:
             state.rollback_music_admission(reservation_id)
@@ -914,7 +927,7 @@ def _reserve_music_segment(state: StationState, track: Track, segment: Segment) 
 
     try:
         segment.metadata["music_reservation_id"] = reservation_id
-        segment.playback_start_callback = _admit_playback
+        segment.playback_start_callback = _MusicPlaybackAdmission(state, reservation_id, provider_start)
         segment.release_callback = _release_reservation
     except BaseException:
         state.rollback_music_admission(reservation_id)
@@ -1781,6 +1794,95 @@ async def _queue_starter_catalog_bridge_segment(
     state.after_music(track)
     _remember_rendered_music(prepared.rendered, state)
     return True
+
+
+def _verify_queued_audio(path: Path, kind: SegmentType, track: Track | None, audio: AudioSection) -> bool:
+    if track is not None and track.source == "starter":
+        from mammamiradio.media.starter import resolve_starter_track
+
+        if resolve_starter_track(track).path != path:
+            return False
+    elif _is_packaged_asset(path):
+        if not is_approved_spoken_asset(path, assets_root=_DEMO_ASSETS_DIR):
+            return False
+    else:
+        validate_segment_audio(path, kind)
+
+    frames = 0
+    with path.open("rb") as source:
+        _skip_id3_and_xing_header(source)
+        while header := source.read(4):
+            layout = _parse_mpeg1_l3_header(header)
+            if layout is None or layout[1] != audio.sample_rate:
+                return False
+            channels = 1 if header[3] >> 6 == 3 else 2
+            if channels != audio.channels or mpeg1_l3_bitrate_kbps(header) != audio.bitrate:
+                return False
+            payload_size = layout[0] - len(header)
+            if len(source.read(payload_size)) != payload_size:
+                return False
+            frames += 1
+    return frames >= 2
+
+
+async def _queued_programme_ready(queue: asyncio.Queue[Segment], state: StationState, config: StationConfig) -> bool:
+    """Verify the next programme item without claiming playback or consuming its reservation."""
+    from mammamiradio.web.streamer import _segment_is_immediately_playable
+
+    def _head() -> Segment | None:
+        return next(iter(getattr(queue, "_queue", ())), None)
+
+    head = _head()
+    if not isinstance(head, Segment) or state.session_stopped:
+        return False
+    try:
+        path, kind, guard = head.path, head.type, head.playback_start_callback
+        track = None
+        if kind is SegmentType.MUSIC:
+            if (
+                not isinstance(guard, _MusicPlaybackAdmission)
+                or guard.provider_start is not None
+                or guard.state is not state
+            ):
+                return False
+            track = state.music_admission_reservations.get(guard.reservation_id)
+            if track is None or track.source == "jamendo":
+                return False
+        elif guard is not None and not isinstance(guard, _PackagedAdPlaybackCheck):
+            return False
+        if not _segment_is_immediately_playable(state, head):
+            return False
+        before = path.stat()
+        async with asyncio.timeout(1.0):
+            verified = await asyncio.to_thread(_verify_queued_audio, path, kind, track, config.audio)
+        if isinstance(guard, _MusicPlaybackAdmission) and (
+            state.music_admission_reservations.get(guard.reservation_id) is not track
+            or guard.reservation_id != head.metadata.get("queue_id")
+            or guard.reservation_id != head.metadata.get("music_reservation_id")
+            or track is None
+            or segment_track_key(head) != normalized_track_key(track)
+        ):
+            return False
+        return (
+            verified
+            and not state.session_stopped
+            and _head() is head
+            and head.type is kind
+            and head.path == path
+            and path.stat().st_ctime_ns == before.st_ctime_ns
+            and not is_fallback_active(head.metadata)
+            and "error" not in head.metadata
+            and not head.handoff_id
+            and math.isfinite(head.duration_sec)
+            and head.duration_sec > 0
+            and head.playback_start_callback is guard
+            and (not isinstance(guard, _PackagedAdPlaybackCheck) or guard.is_current())
+            and _segment_is_immediately_playable(state, head)
+            and _home_context_generation_is_current(state, config, head)
+        )
+    except Exception:
+        logger.debug("Could not verify queued programme after voice failure", exc_info=True)
+        return False
 
 
 async def _producer_error_recovery_segment(
@@ -3619,6 +3721,7 @@ class _ProducerAttemptOwnership:
     prepared_handoffs: list[PreparedMusicHandoff]
     segments: list[Segment]
     active: bool = False
+    news_line: str = ""
 
     @classmethod
     def create(cls, tmp_dir: Path) -> _ProducerAttemptOwnership:
@@ -3658,16 +3761,26 @@ class _ProducerAttemptOwnership:
         if not any(owned is prepared for owned in self.prepared_handoffs):
             self.prepared_handoffs.append(prepared)
 
+    def own_news_line(self, line: str) -> None:
+        """Give a drawn stock news line back if this attempt never queues its flash."""
+        if self.active:
+            self.news_line = line
+
     def transfer(self) -> None:
         """Atomically relinquish all artifacts after successful admission."""
 
         self.paths.clear()
         self.prepared_handoffs.clear()
         self.segments.clear()
+        self.news_line = ""
         self.active = False
 
     def discard(self) -> None:
         """Release every still-private artifact; safe to call repeatedly."""
+
+        if self.news_line:
+            _sw.return_news_flash_line(self.news_line, finished=False)
+            self.news_line = ""
 
         for segment in self.segments:
             segment.release()
@@ -4142,6 +4255,14 @@ def _should_defer_for_runway(
     return True, buffered
 
 
+def _forget_banter_round(names: set[str]) -> None:
+    """Drop one mode's packaged breaks from the no-repeat memory, keeping the rest."""
+    kept = [name for name in _recently_played_clips if name not in names]
+    logger.info("Packaged host breaks start a new round after %d picks", len(_recently_played_clips) - len(kept))
+    _recently_played_clips.clear()
+    _recently_played_clips.extend(kept)
+
+
 def _pick_canned_clip(
     subdir: str,
     *,
@@ -4182,26 +4303,36 @@ def _pick_canned_clip(
         specials = []
     select_special = allow_special and bool(specials) and random.random() < PACKAGED_BANTER_SPECIAL_CHANCE
 
-    def _fresh(candidates: list[SpokenAssetEntry]) -> list[SpokenAssetEntry]:
+    def _fresh(candidates: list[SpokenAssetEntry], used: Collection[str]) -> list[SpokenAssetEntry]:
         return [
             entry
             for entry in candidates
-            if (subdir != "banter" or Path(entry.relative_path).name not in _recently_played_clips)
+            if (subdir != "banter" or Path(entry.relative_path).name not in used)
             and _clip_is_serviceable(_DEMO_ASSETS_DIR / entry.relative_path)
         ]
 
-    def _eligible_pool() -> list[SpokenAssetEntry]:
-        exact_fresh = _fresh(exact)
+    def _eligible_pool(used: Collection[str]) -> list[SpokenAssetEntry]:
+        exact_fresh = _fresh(exact, used)
         if exact_fresh:
             # A verified exact predecessor is a one-shot adjacency opportunity.
             return exact_fresh
-        evergreen_fresh = _fresh(evergreen)
-        special_fresh = _fresh(specials) if allow_special else []
+        evergreen_fresh = _fresh(evergreen, used)
+        special_fresh = _fresh(specials, used) if allow_special else []
         if special_fresh and select_special:
             return special_fresh
         return evergreen_fresh
 
-    eligible = _eligible_pool()
+    eligible = _eligible_pool(_recently_played_clips)
+    finished_round: set[str] = set()
+    if not eligible and subdir == "banter":
+        names = {Path(entry.relative_path).name for entry in entries}
+        latest = next((name for name in reversed(_recently_played_clips) if name in names), None)
+        if latest is not None:
+            # Only this first pick leaves out the latest break. The rest of the
+            # round may use it, so every break airs once before the next round.
+            # A lone usable break may return once another mode's break came after it.
+            finished_round = names
+            eligible = _eligible_pool({latest}) or _eligible_pool({_recently_played_clips[-1]})
     if not eligible:
         return None
     entry = random.choice(eligible)
@@ -4214,6 +4345,8 @@ def _pick_canned_clip(
         _canned_clip_cache.pop(subdir, None)
         return None
     if subdir == "banter":
+        if finished_round:
+            _forget_banter_round(finished_round)
         _recently_played_clips.append(pick.name)
     return pick
 
@@ -4270,15 +4403,45 @@ def _packaged_ad_fingerprint(path: Path) -> tuple[tuple[int, ...], ...] | None:
         return None
 
 
+def _packaged_ad_shuffle_deferred(bank: list[SpokenAssetEntry], heard: list[str]) -> set[str]:
+    """Spread a shared sentence without changing any recording's chance at each position.
+
+    If K of N spots share a line, play at most one of them in the first
+    N // K slots. After j other picks, keep K of N - K*j equally
+    likely choices in contention for that line, so its marginal stays K / N.
+    Deferred spots remain available if the preferred ones fail admission.
+    """
+    if not heard or len(heard) >= len(bank) // 2:
+        return set()
+    by_line: dict[str, set[str]] = {}
+    for spot in bank:
+        for line in re.split(r"(?<=[.!?])\s+", spot.transcript):
+            by_line.setdefault(line, set()).add(spot.relative_path)
+    overlaps = {frozenset(paths) for paths in by_line.values() if len(paths) > 1}
+    if len(overlaps) != 1:
+        return set()
+    shared = overlaps.pop()
+    if len(heard) >= len(bank) // len(shared):
+        return set()
+    if not shared.isdisjoint(heard):
+        return set(shared)
+    others = [
+        spot.relative_path for spot in bank if spot.relative_path not in shared and spot.relative_path not in heard
+    ]
+    random.shuffle(others)
+    return set(others[-len(heard) * (len(shared) - 1) :])
+
+
 async def _select_packaged_ad_entry(
     config: StationConfig,
     state: StationState,
 ) -> tuple[SpokenAssetEntry, tuple[tuple[int, ...], ...]] | None:
-    """Hash candidates off-loop and return one non-repeating active-mode spot."""
+    """Try unheard spots first, then start a different order if the bank allows it."""
 
     mode = _active_spoken_mode(config)
     reserved = set(state.ad_break_reservations.values())
-    candidates = [entry for entry in _packaged_ad_entries(config) if entry.relative_path not in reserved]
+    bank = _packaged_ad_entries(config)
+    candidates = [entry for entry in bank if entry.relative_path not in reserved]
     if not candidates:
         return None
     most_recent = state.packaged_ad_history[-1] if state.packaged_ad_history else ""
@@ -4286,6 +4449,17 @@ async def _select_packaged_ad_entry(
     if fresh:
         candidates = fresh
     random.shuffle(candidates)
+    heard = state.packaged_ad_rounds.get(mode)
+    if heard:
+        deferred = _packaged_ad_shuffle_deferred(bank, heard)
+        candidates.sort(
+            key=lambda entry: (
+                entry.relative_path in heard,
+                entry.relative_path == heard[-1],
+                entry.relative_path == heard[0],
+                entry.relative_path in deferred,
+            )
+        )
     for entry in candidates:
         path = _DEMO_ASSETS_DIR / entry.relative_path
         fingerprint = _packaged_ad_fingerprint(path)
@@ -4298,6 +4472,20 @@ async def _select_packaged_ad_entry(
             return None
         return approved, fingerprint
     return None
+
+
+@dataclass(frozen=True, repr=False)
+class _PackagedAdPlaybackCheck:
+    config: StationConfig
+    mode: str
+    path: Path
+    fingerprint: tuple[tuple[int, ...], ...]
+
+    def is_current(self) -> bool:
+        return _active_spoken_mode(self.config) == self.mode and _packaged_ad_fingerprint(self.path) == self.fingerprint
+
+    def __call__(self) -> bool:
+        return self.is_current()
 
 
 async def _packaged_ad_segment(config: StationConfig, state: StationState) -> Segment | None:
@@ -4336,9 +4524,7 @@ async def _packaged_ad_segment(config: StationConfig, state: StationState) -> Se
         },
     )
     # Hash off-loop, then reject any file/approval change before playback.
-    segment.playback_start_callback = lambda: (
-        _active_spoken_mode(config) == mode and _packaged_ad_fingerprint(path) == fingerprint
-    )
+    segment.playback_start_callback = _PackagedAdPlaybackCheck(config, mode, path, fingerprint)
     state.last_ad_script = {
         "brands": list(segment.metadata["brands"]),
         "texts": [entry.transcript],
@@ -4356,14 +4542,61 @@ def _packaged_ad_aired_callback(state: StationState, segment: Segment) -> Callab
     """Build the history/pacing commit for one packaged spot."""
 
     metadata = segment.metadata
+    mode = str(metadata["mode"])
+    identity = str(metadata["packaged_ad_id"])
     title = str(metadata.get("title") or "Packaged advertisement")
     transcript = str(metadata.get("transcript") or "")
 
     def _commit() -> None:
+        heard = state.packaged_ad_rounds.setdefault(mode, [])
+        if identity in heard:
+            heard.clear()
+        heard.append(identity)
         state.after_ad(brands=[title])
         state.record_ad_spot(brand=title, summary=transcript)
 
     return _commit
+
+
+async def _recorded_news_flash(line: str, config: StationConfig) -> SpokenAssetEntry | None:
+    """Return the intact recording of a stock news line, or None to have it voiced live.
+
+    With a script LLM the station's own hosts voice their breaks live, so a
+    recording airs there only while its host still has the shipped name and voice.
+    """
+
+    if "news" not in _canned_clip_cache:
+        _canned_clip_cache["news"] = declared_spoken_asset_entries("news", assets_root=_DEMO_ASSETS_DIR)
+    entry = next((item for item in _canned_clip_cache["news"] if item.transcript == line), None)
+    if entry is None:
+        return None
+    if _sw.has_script_llm(config):
+        reader = entry.cast[0]
+        shipped_voice = shipped_host_voices(assets_root=_DEMO_ASSETS_DIR).get(reader)
+        if not any(host.name == reader and host.voice == shipped_voice for host in config.hosts):
+            return None
+    path = _DEMO_ASSETS_DIR / entry.relative_path
+    if await asyncio.to_thread(approved_spoken_asset_entry, path, assets_root=_DEMO_ASSETS_DIR) != entry:
+        logger.warning("Recorded news flash is missing or changed, voicing it live: %s", path)
+        return None
+    return entry
+
+
+def _use_news_line_when_heard(segment: Segment, line: str) -> None:
+    """Count a queued stock news line as used only once a listener hears it."""
+
+    heard = False
+
+    def _mark_heard() -> None:
+        nonlocal heard
+        heard = True
+
+    def _return_unheard() -> None:
+        if not heard:
+            _sw.return_news_flash_line(line, finished=True)
+
+    segment.audible_callback = _mark_heard
+    segment.release_callback = _return_unheard
 
 
 def _is_packaged_ad_segment(segment: Segment) -> bool:
@@ -6716,6 +6949,7 @@ async def _run_producer_inner(
         is_operator_forced = False  # operator /api/trigger -> air-next (front-insert)
         consumed_force_clear_revision: int | None = None
         natural_banter_candidate = False
+        natural_announcement = False
         # An admitted promised song whose file failed before playback retains
         # its request-owned handoff. Promote the oldest retry before arming the
         # next music cycle so a newer request cannot strand the earlier promise.
@@ -6784,6 +7018,7 @@ async def _run_producer_inner(
                         seg_type.value,
                     )
                     seg_type = SegmentType.MUSIC
+            natural_announcement = seg_type in (SegmentType.STATION_ID, SegmentType.TIME_CHECK)
         if seg_type is SegmentType.BANTER and state.urgent_interrupt_force_next_revision is not None:
             urgent_interrupt_cycle = True
         if seg_type == SegmentType.MUSIC and not state.playlist and await _recover_local_rotation(state, config):
@@ -6880,6 +7115,7 @@ async def _run_producer_inner(
 
         success_callback: Callable[[], None] | None = None
         music_admission_track: Track | None = None
+        stock_news_line = ""
         banter_commit = None
         listener_request_commit = None
         post_failure_backoff: float | None = None
@@ -8427,6 +8663,7 @@ async def _run_producer_inner(
                 flash_path = config.tmp_dir / f"flash_{uuid4().hex[:8]}.mp3"
                 render_failure_scratch.add(flash_path)
                 flash_audio_class: ClipAudioClass = _CLIP_AUDIO_CLASS_SPEECH
+                recorded_flash: SpokenAssetEntry | None = None
 
                 try:
                     state.set_gen("writing", "news_flash", "Writing a news flash")
@@ -8450,84 +8687,94 @@ async def _run_producer_inner(
                             submission_guard=_home_submission_guard,
                         )
                         # The stock bulletin never refers to the preceding song.
-                        if text == _sw._news_flash_fallback(config):
+                        if _sw.is_stock_news_flash(text):
                             predecessor_epoch = None
+                            stock_news_line = text
+                            attempt_owner.own_news_line(text)
+                            recorded_flash = await _recorded_news_flash(text, config)
                         _gen_ok = True
                     finally:
                         state.end_gen(ok=_gen_ok)
-                    attempt_owner.own_path(flash_path)
+                    flash_host = host.name
+                    if recorded_flash is not None:
+                        # Queue the finished recording as it is, like the packaged
+                        # host breaks: the live voice chain would fade its start.
+                        audio_path = _DEMO_ASSETS_DIR / recorded_flash.relative_path
+                        flash_host = recorded_flash.cast[0]
+                    else:
+                        attempt_owner.own_path(flash_path)
 
-                    # Keep news flashes intelligible; only traffic gets a small urgency nudge.
-                    flash_rate: str | None = None
-                    if category == "traffic":
-                        flash_rate = "+10%"
+                        # Keep news flashes intelligible; only traffic gets a small urgency nudge.
+                        flash_rate: str | None = None
+                        if category == "traffic":
+                            flash_rate = "+10%"
 
-                    with _timed_render_stage(state, "tts"):
-                        flash_synth_task = asyncio.create_task(
-                            synthesize(
-                                text,
-                                host.voice,
+                        with _timed_render_stage(state, "tts"):
+                            flash_synth_task = asyncio.create_task(
+                                synthesize(
+                                    text,
+                                    host.voice,
+                                    flash_path,
+                                    rate=flash_rate,
+                                    engine=host.engine,
+                                    edge_fallback_voice=host.edge_fallback_voice,
+                                    voice_settings=host.voice_settings,
+                                    elevenlabs_model=host.elevenlabs_model,
+                                    delivery_profile=host.delivery_profile,
+                                    host_name=host.name,
+                                    state=state,
+                                )
+                            )
+                            await _gather_owned_child_tasks([flash_synth_task], config.tmp_dir)
+
+                        # Build a frame-safe handoff candidate without claiming the
+                        # tail until the final queue pair commits.
+                        flash_handoff = await _prepare_music_handoff(queue, config, tail_seconds=6.0)
+                        attempt_owner.own_prepared(flash_handoff)
+                        crossfade_out = config.tmp_dir / f"flash_transition_{uuid4().hex[:8]}.mp3"
+                        attempt_owner.own_path(crossfade_out)
+                        with _timed_render_stage(state, "mix"):
+                            audio_path = await _try_crossfade(
                                 flash_path,
-                                rate=flash_rate,
-                                engine=host.engine,
-                                edge_fallback_voice=host.edge_fallback_voice,
-                                voice_settings=host.voice_settings,
-                                elevenlabs_model=host.elevenlabs_model,
-                                delivery_profile=host.delivery_profile,
-                                host_name=host.name,
-                                state=state,
-                            )
-                        )
-                        await _gather_owned_child_tasks([flash_synth_task], config.tmp_dir)
-
-                    # Build a frame-safe handoff candidate without claiming the
-                    # tail until the final queue pair commits.
-                    flash_handoff = await _prepare_music_handoff(queue, config, tail_seconds=6.0)
-                    attempt_owner.own_prepared(flash_handoff)
-                    crossfade_out = config.tmp_dir / f"flash_transition_{uuid4().hex[:8]}.mp3"
-                    attempt_owner.own_path(crossfade_out)
-                    with _timed_render_stage(state, "mix"):
-                        audio_path = await _try_crossfade(
-                            flash_path,
-                            config,
-                            crossfade_out,
-                            flash_handoff,
-                            tail_seconds=6.0,
-                            keep_voice=True,
-                        )
-                    if audio_path == crossfade_out and flash_handoff is not None:
-                        prepared_handoff = flash_handoff
-                        fallback_audio_path = flash_path
-                        fallback_clip_audio_class = _CLIP_AUDIO_CLASS_SPEECH
-                        attempt_owner.own_paths(audio_path, fallback_audio_path)
-                        rendered_handoff_tail = True
-                        flash_audio_class = _CLIP_AUDIO_CLASS_COMMERCIAL_MUSIC
-                    try:
-                        if fallback_audio_path is not None and prepared_handoff is not None:
-                            audio_path, fallback_audio_path = await _apply_paired_talk_beds(
-                                audio_path,
-                                fallback_audio_path,
                                 config,
-                                state,
-                                primary_prefix="news",
-                                fallback_prefix="news_dry",
+                                crossfade_out,
+                                flash_handoff,
+                                tail_seconds=6.0,
+                                keep_voice=True,
                             )
+                        if audio_path == crossfade_out and flash_handoff is not None:
+                            prepared_handoff = flash_handoff
+                            fallback_audio_path = flash_path
+                            fallback_clip_audio_class = _CLIP_AUDIO_CLASS_SPEECH
                             attempt_owner.own_paths(audio_path, fallback_audio_path)
-                            fallback_clip_audio_class = _CLIP_AUDIO_CLASS_STATION_BED
-                        else:
-                            audio_path = await _apply_and_adopt_talk_bed(
-                                audio_path,
-                                config,
-                                state,
-                                prefix="news",
-                            )
-                            attempt_owner.own_path(audio_path)
-                            if flash_audio_class != _CLIP_AUDIO_CLASS_COMMERCIAL_MUSIC:
-                                flash_audio_class = _CLIP_AUDIO_CLASS_STATION_BED
-                    except Exception as exc:
-                        logger.warning("Talk bed generation failed, using dry news flash: %s", exc)
+                            rendered_handoff_tail = True
+                            flash_audio_class = _CLIP_AUDIO_CLASS_COMMERCIAL_MUSIC
+                        try:
+                            if fallback_audio_path is not None and prepared_handoff is not None:
+                                audio_path, fallback_audio_path = await _apply_paired_talk_beds(
+                                    audio_path,
+                                    fallback_audio_path,
+                                    config,
+                                    state,
+                                    primary_prefix="news",
+                                    fallback_prefix="news_dry",
+                                )
+                                attempt_owner.own_paths(audio_path, fallback_audio_path)
+                                fallback_clip_audio_class = _CLIP_AUDIO_CLASS_STATION_BED
+                            else:
+                                audio_path = await _apply_and_adopt_talk_bed(
+                                    audio_path,
+                                    config,
+                                    state,
+                                    prefix="news",
+                                )
+                                attempt_owner.own_path(audio_path)
+                                if flash_audio_class != _CLIP_AUDIO_CLASS_COMMERCIAL_MUSIC:
+                                    flash_audio_class = _CLIP_AUDIO_CLASS_STATION_BED
+                        except Exception as exc:
+                            logger.warning("Talk bed generation failed, using dry news flash: %s", exc)
 
-                    state.last_banter_script = [{"host": host.name, "text": text, "type": "news_flash"}]
+                    state.last_banter_script = [{"host": flash_host, "text": text, "type": "news_flash"}]
                 except TTSUnavailableError:
                     # flash_path is registered in render_failure_scratch; the outer
                     # handler sweeps it. Re-raise past the swallowing generic branch
@@ -8546,11 +8793,12 @@ async def _run_producer_inner(
                     metadata={
                         "type": "news_flash",
                         "category": category,
-                        "host": host.name,
+                        "host": flash_host,
                         "title": f"News flash: {category}" if category else "News flash",
                         "has_music_tail": False,
                         "clip_audio_class": flash_audio_class,
                     },
+                    ephemeral=recorded_flash is None,
                 )
                 if fallback_audio_path is not None and prepared_handoff is not None and rendered_handoff_tail:
                     fallback_segment = replace(
@@ -9411,10 +9659,18 @@ async def _run_producer_inner(
                 if consecutive > 1:
                     post_failure_backoff = min(30.0, 2.0 ** min(consecutive, 5))
                     logger.warning(
-                        "Consecutive failures: %d — backing off %.0fs after recovery audio queues",
+                        "Consecutive failures: %d, backing off %.0fs before retry",
                         consecutive,
                         post_failure_backoff,
                     )
+                if (
+                    natural_announcement
+                    and isinstance(e, TTSUnavailableError)
+                    and await _queued_programme_ready(queue, state, config)
+                ):
+                    logger.info("Omitting unavailable %s; continuing queued programme", seg_type.value)
+                    await _sleep_post_failure_backoff(post_failure_backoff)
+                    continue
                 if isinstance(e, _UnverifiedMusicCacheError):
                     segment = await _producer_error_recovery_segment(state, config, excluded_paths=(e.path,))
                 else:
@@ -9452,7 +9708,10 @@ async def _run_producer_inner(
                 segment.metadata["home_context_generation"] = generation_home_context
             _attach_runtime_provider_observations(segment, state, generation_provider_token)
             attempt_owner.own_segment(segment)
-            if not _is_direct_attributed_music(segment) and not _is_packaged_ad_segment(segment):
+            if natural_announcement and segment.metadata.get("error_recovery"):
+                if not segment.metadata.get("canned") or segment.duration_sec <= 0:
+                    segment.duration_sec = await asyncio.to_thread(_probe_segment_duration, segment.path, rescue=True)
+            elif not _is_direct_attributed_music(segment) and not _is_packaged_ad_segment(segment):
                 # Boundary stings belong to playback so the live dial also
                 # applies to audio already waiting in the queue.
                 segment.duration_sec = await asyncio.to_thread(_probe_segment_duration, segment.path)
@@ -9609,12 +9868,14 @@ async def _run_producer_inner(
             _companionship_admission = segment.metadata.get("listener_session_cue") == "companionship"
             _listener_handoff_admission = bool(segment.metadata.get(LISTENER_REQUEST_HANDOFF_TOKEN_KEY))
             _ad_air_callback = success_callback if segment.type is SegmentType.AD else None
+            _news_line_admission = stock_news_line if segment.type is SegmentType.NEWS_FLASH else ""
             _segment_admission_callback: Callable[[Segment], None] | None = None
             if (
                 _music_track_for_admission is not None
                 or _companionship_admission
                 or _listener_handoff_admission
                 or _ad_air_callback is not None
+                or _news_line_admission
             ):
 
                 def _admit_queued_segment(
@@ -9624,6 +9885,7 @@ async def _run_producer_inner(
                     _companionship: bool = _companionship_admission,
                     _listener_handoff: bool = _listener_handoff_admission,
                     _ad_commit: Callable[[], None] | None = _ad_air_callback,
+                    _news_line: str = _news_line_admission,
                 ) -> None:
                     if _track is not None:
                         _reserve_music_segment(state, _track, queued_segment)
@@ -9634,6 +9896,8 @@ async def _run_producer_inner(
                         state.admit_listener_request_handoff(queued_segment)
                     if _companionship:
                         _mark_companionship_segment_queued(state, queued_segment)
+                    if _news_line:
+                        _use_news_line_when_heard(queued_segment, _news_line)
                     if _ad_commit is not None:
                         metadata = queued_segment.metadata
                         reservation_id = str(metadata.get("queue_id") or "")

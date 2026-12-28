@@ -228,8 +228,7 @@ async def check_provider_keys(
                         headers=openai_headers,
                         payload={
                             "model": _m,
-                            # Leave room for both the short reply and any model-internal
-                            # reasoning; a one-token budget can return HTTP 400.
+                            # The budget includes reasoning tokens, not just the short reply.
                             "max_completion_tokens": 256,
                             "messages": [{"role": "user", "content": "Reply ok."}],
                         },

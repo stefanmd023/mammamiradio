@@ -330,12 +330,25 @@ or below 75 MiB, and have complete evidence and audition receipts. Twenty cold H
 starter byte within two seconds are an opt-in gate, armed with
 `MMR_REQUIRE_HA_RECEIPTS=1`; unset, a release cut reports the waiver.
 
+If the replaced song has a row in `mammamiradio/assets/starter/air_window.json`,
+remove that row in the same change. It names the old file by its hash, and no
+song is shortened while a row points at a file that is gone.
+
+After replacing any song, with or without a row, run
+`pytest -m requires_ffmpeg tests/media/test_starter_air_window_audio.py`. It fails
+if the new song starts or ends almost silent for too long, and names the row it needs.
+
 To replace a mistaken approval before publication, revert the derivative,
 receipt, and the same manifest row together; never leave one of the three at a
 new revision. Discarding an unapproved ignored candidate changes no packaged
 state. The starter shuffle bag derives its cycle identity from the manifest
 digest, plays all twelve before repeating, and starts a fresh complete cycle
-when a new catalog is loaded; do not add or edit separate cycle-reset state.
+when a new catalog is loaded. That bag only sets the order in which the songs
+are loaded. While the station runs, `StationState` in `core/models.py` decides
+what plays next: `_sync_starter_cycle` shuffles the songs for each new lap, unless
+an operator has just rearranged the playlist, and `select_next_track` keeps a new
+lap from opening with the song that just played. Do not add or edit other
+cycle-reset state.
 
 A bundled-media change also updates the root changelog's Unreleased section; the
 add-on changelog receives the note in the release cut.
@@ -577,5 +590,6 @@ Thanks to the people who've shaped Mamma Mi Radio:
 
 - [@florianhorner](https://github.com/florianhorner): maintainer
 - [@ashika-rai-n](https://github.com/ashika-rai-n): dashboard CSS/JS extraction into `/static/` ([PR #203](https://github.com/florianhorner/mammamiradio/pull/203))
+- [@stefanmd023](https://github.com/stefanmd023): fix for the OpenAI connection check, which could fail even when the key was fine ([PR #1319](https://github.com/florianhorner/mammamiradio/pull/1319))
 
 First-time contributors are especially welcome and are protected by the merge-first protocol: an approved first-time PR lands before any maintainer refactor touches the same files, so the "Merged" badge stays earned.
