@@ -1969,6 +1969,30 @@ body[data-first-listen-entry="complete"] #first-listen-panel{display:none!import
 .mmr-tabpanel > .drawer-section:first-child { border-top: none; padding-top: 0; }
 .mmr-panel-head h2{font-family:var(--font-display);font-style:italic;font-weight:600;font-size:23px;color:var(--cream);margin:0;padding-top:2px;line-height:1.22;letter-spacing:0;overflow:visible}
 .mmr-panel-head .sub{color:var(--muted);font-size:12.5px}
+/* Keep each voice label, input and audition together, including on narrow screens. */
+#compatibleTtsPanel .key-field { display: grid; gap: 5px; }
+.custom-tts-cast { display: grid; gap: 18px; min-width: 0; }
+.custom-tts-group { min-width: 0; }
+.custom-tts-group .card-label { margin-bottom: 0; }
+.custom-tts-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(245,237,216,0.10);
+}
+.custom-tts-row:last-child { border-bottom: none; }
+.custom-tts-name { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.custom-tts-name > span { font-weight: 600; }
+.custom-tts-default { font-size: 12px; color: var(--cream-dk); }
+.custom-tts-row .input { min-width: 0; min-height: 44px; }
+.custom-tts-row .btn { min-height: 44px; justify-content: center; white-space: nowrap; }
+@media (max-width: 768px) {
+  .custom-tts-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  .custom-tts-name { grid-column: 1 / -1; }
+}
+
 /* Motore utility copy shares one scale; technical readouts keep their mono face. */
 #drawer-diagnostics .card-label,
 #drawer-diagnostics .ttl-eyebrow {
@@ -2626,7 +2650,7 @@ body[data-first-listen-entry="complete"] #first-listen-panel{display:none!import
               <datalist id="customTtsVoices"></datalist>
               <label class="key-field"><span>Preview text</span>
                 <input class="input" id="customTtsPreviewText" maxlength="300" value="Hello! This is your radio station."></label>
-              <div id="customTtsCast"></div>
+              <div id="customTtsCast" class="custom-tts-cast"></div>
               <audio id="customTtsAudio" controls hidden style="width:100%"></audio>
               <div style="font-size:12px;color:var(--cream-dk)">Blank voice fields use the station default. Custom voices fall back to Edge if speech fails. Clear the URL and model to disable the custom server without losing assignments.</div>
               <button type="button" class="btn btn-util" data-stopped-exempt onclick="saveCompatibleTts(this)">Save speech settings</button>
@@ -3649,15 +3673,25 @@ async function loadCompatibleTts(){
     const cast=ttsEl('customTtsCast');cast.replaceChildren();customTtsRows=[];
     const categories={hosts:'Presenters',ads:'Advertisement voices',sweeper:'Station imaging'};
     for(const [category,title] of Object.entries(categories)){
-      const heading=document.createElement('div');heading.className='card-label';heading.textContent=title;cast.append(heading);
-      for(const row of payload.characters.filter(r=>r.category===category)){
-        const label=document.createElement('label');label.className='key-field';
-        const caption=document.createElement('span');caption.textContent=row.name+' (default: '+row.default_engine+(row.default_voice?' / '+row.default_voice:'')+')';
-        const input=document.createElement('input');input.className='input';input.setAttribute('list','customTtsVoices');input.placeholder='Station default (or enter voice ID)';input.value=row.voice;input.maxLength=256;
-        const preview=document.createElement('button');preview.type='button';preview.className='btn btn-util';preview.dataset.stoppedExempt='';preview.textContent='Preview '+row.name;preview.onclick=()=>previewCompatibleTts(preview,input.value);
-        label.append(caption,input);cast.append(label,preview);
+      const characters=payload.characters.filter(r=>r.category===category);
+      if(!characters.length)continue;
+      const group=document.createElement('section');group.className='custom-tts-group';
+      const heading=document.createElement('h3');heading.className='card-label';heading.id='customTtsGroup-'+category;heading.textContent=title;
+      group.setAttribute('aria-labelledby',heading.id);group.append(heading);
+      for(const row of characters){
+        const item=document.createElement('div');item.className='custom-tts-row';
+        const label=document.createElement('label');label.className='custom-tts-name';
+        const caption=document.createElement('span');caption.textContent=row.name;
+        const fallback=document.createElement('small');fallback.className='custom-tts-default';
+        fallback.textContent='Default: '+row.default_engine;
+        fallback.title=row.default_voice||row.default_engine;
+        const input=document.createElement('input');input.className='input';input.id='customTtsVoice-'+customTtsRows.length;input.setAttribute('list','customTtsVoices');input.placeholder='Station default (or enter voice ID)';input.value=row.voice;input.maxLength=256;
+        label.htmlFor=input.id;label.append(caption,fallback);
+        const preview=document.createElement('button');preview.type='button';preview.className='btn btn-util';preview.dataset.stoppedExempt='';preview.textContent='Preview';preview.setAttribute('aria-label','Preview '+row.name);preview.onclick=()=>previewCompatibleTts(preview,input.value);
+        item.append(label,input,preview);group.append(item);
         customTtsRows.push({row,input});
       }
+      cast.append(group);
     }
     customTtsLoaded=true;ttsStatus('');
   }catch(error){ttsStatus(error.message);}
