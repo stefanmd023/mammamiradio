@@ -9263,3 +9263,35 @@ async def test_compatible_tts_routes_require_admin():
         ]:
             response = await client.request(method, "/api/tts/" + route)
             assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_compatible_tts_environment_overrides_admin_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_URL", "http://speech/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_MODEL", "model")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_API_KEY", "deployment-key")
+    app = _make_test_app()
+    config = app.state.config
+    config.cache_dir = tmp_path / "cache"
+    name = config.hosts[0].name
+
+    async def mock_voices(settings):
+        assert settings.endpoint == "http://speech/v1"
+        assert settings.api_key == "deployment-key"
+        return ["voice-a"]
+
+    monkeypatch.setattr("mammamiradio.audio.compatible_tts.voices", mock_voices)
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/api/tts/settings")
+        assert response.json()["environment_fields"] == ["api_key", "endpoint", "model"]
+        assert "deployment-key" not in response.text
+        assert (await client.post("/api/tts/voices", json={})).json() == {"voices": ["voice-a"]}
+        response = await client.post("/api/tts/settings", json={"endpoint": "http://other/v1"})
+        assert response.status_code == 400
+        response = await client.post("/api/tts/settings", json={"assignments": {"hosts": {name: "voice-a"}}})
+        assert response.status_code == 200
+        assert app.state.station_state.compatible_tts.api_key == "deployment-key"
+        assert config.hosts[0].voice == "voice-a"
+        assert "http://speech/v1" not in (tmp_path / "tts_settings.json").read_text()
+        assert not (tmp_path / "tts_secrets.json").exists()

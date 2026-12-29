@@ -997,6 +997,8 @@ class StationConfig:
     # backend. Empty when all voices passed validation.
     tts_degraded_voices: list[str] = field(default_factory=list)
     compatible_tts: CompatibleTTS = field(default_factory=CompatibleTTS, repr=False)
+    compatible_tts_saved: CompatibleTTS = field(default_factory=CompatibleTTS, repr=False)
+    compatible_tts_error: str = ""
     tts_voice_defaults: dict = field(default_factory=dict, repr=False)
 
     @property

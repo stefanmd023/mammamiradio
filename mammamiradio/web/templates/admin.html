@@ -2646,13 +2646,14 @@ body[data-first-listen-entry="complete"] #first-listen-panel{display:none!import
               <label class="key-field"><span>API key (optional)</span>
                 <input class="input" id="customTtsKey" type="password" autocomplete="new-password" placeholder="Optional; leave empty to retain existing key"></label>
               <label><input id="customTtsClearKey" type="checkbox"> Remove saved API key</label>
+              <div id="customTtsEnvNote" style="font-size:12px;color:var(--cream-dk)" hidden></div>
               <button type="button" class="btn btn-util" data-stopped-exempt onclick="discoverCompatibleTts(this)">Discover voices</button>
               <datalist id="customTtsVoices"></datalist>
               <label class="key-field"><span>Preview text</span>
                 <input class="input" id="customTtsPreviewText" maxlength="300" value="Hello! This is your radio station."></label>
               <div id="customTtsCast" class="custom-tts-cast"></div>
               <audio id="customTtsAudio" controls hidden style="width:100%"></audio>
-              <div style="font-size:12px;color:var(--cream-dk)">Blank voice fields use the station default. Custom voices fall back to Edge if speech fails. Clear the URL and model to disable the custom server without losing assignments.</div>
+              <div style="font-size:12px;color:var(--cream-dk)">Blank voice fields use the station default. Custom voices fall back to Edge if speech fails. When not deployment-managed, clear the URL and model to disable the custom server without losing assignments.</div>
               <button type="button" class="btn btn-util" data-stopped-exempt onclick="saveCompatibleTts(this)">Save speech settings</button>
               <div id="customTtsStatus" role="status" aria-live="polite"></div>
             </div>
@@ -3656,10 +3657,14 @@ let customTtsLoaded=false, customTtsRows=[], customTtsAudioUrl=null;
 const ttsEl=id=>document.getElementById(id);
 function ttsStatus(message){ttsEl('customTtsStatus').textContent=message;}
 function customTtsConnection(){
-  const body={endpoint:ttsEl('customTtsUrl').value.trim(),model:ttsEl('customTtsModel').value.trim()};
+  const body={};
+  if(!ttsEl('customTtsUrl').disabled)body.endpoint=ttsEl('customTtsUrl').value.trim();
+  if(!ttsEl('customTtsModel').disabled)body.model=ttsEl('customTtsModel').value.trim();
   const key=ttsEl('customTtsKey').value;
-  if(ttsEl('customTtsClearKey').checked)body.api_key='';
-  else if(key)body.api_key=key;
+  if(!ttsEl('customTtsKey').disabled){
+    if(ttsEl('customTtsClearKey').checked)body.api_key='';
+    else if(key)body.api_key=key;
+  }
   return body;
 }
 async function loadCompatibleTts(){
@@ -3669,7 +3674,13 @@ async function loadCompatibleTts(){
     if(!response.ok)throw Error('Could not load speech settings');
     ttsEl('customTtsUrl').value=payload.endpoint;
     ttsEl('customTtsModel').value=payload.model;
-    ttsEl('customTtsKey').placeholder=payload.has_api_key?'Saved key: leave blank to keep':'Optional API key';
+    const locked=payload.environment_fields||[];
+    ttsEl('customTtsUrl').disabled=locked.includes('endpoint');
+    ttsEl('customTtsModel').disabled=locked.includes('model');
+    ttsEl('customTtsKey').disabled=ttsEl('customTtsClearKey').disabled=locked.includes('api_key');
+    ttsEl('customTtsKey').placeholder=locked.includes('api_key')?(payload.has_api_key?'Key configured':'No key configured'):(payload.has_api_key?'Saved key: leave blank to keep':'Optional API key');
+    const note=ttsEl('customTtsEnvNote');note.hidden=!locked.length;
+    note.textContent='Connection fields set by deployment environment are read-only here.';
     const cast=ttsEl('customTtsCast');cast.replaceChildren();customTtsRows=[];
     const categories={hosts:'Presenters',ads:'Advertisement voices',sweeper:'Station imaging'};
     for(const [category,title] of Object.entries(categories)){
@@ -3693,7 +3704,7 @@ async function loadCompatibleTts(){
       }
       cast.append(group);
     }
-    customTtsLoaded=true;ttsStatus('');
+    customTtsLoaded=true;ttsStatus(payload.configuration_error||'');
   }catch(error){ttsStatus(error.message);}
 }
 async function discoverCompatibleTts(button){
@@ -3732,7 +3743,7 @@ async function saveCompatibleTts(button){
     const {response,payload}=await apiResponse('POST','/api/tts/settings',{...customTtsConnection(),assignments},10000);
     if(!response.ok)throw Error(payload?.detail||'Save failed');
     ttsEl('customTtsKey').value='';ttsEl('customTtsClearKey').checked=false;
-    ttsEl('customTtsKey').placeholder=payload.has_api_key?'Saved key: leave blank to keep':'Optional API key';
+    if(!ttsEl('customTtsKey').disabled)ttsEl('customTtsKey').placeholder=payload.has_api_key?'Saved key: leave blank to keep':'Optional API key';
     ttsStatus('Saved. New speech will use these settings; buffered audio is unchanged.');
   }catch(error){ttsStatus(error.message);}finally{button.disabled=false;}
 }

@@ -1356,3 +1356,22 @@ key to clear it, or change the URL to discard an old key. Back up these files
 securely, as the secret is plaintext. Only configure trusted speech servers:
 the selected server receives the text to be spoken. Clear both the URL and
 model to disable custom speech without deleting the assignments.
+
+For Docker or standalone deployments, optional environment variables override
+the corresponding saved connection fields:
+
+```yaml
+environment:
+  OPENAI_COMPATIBLE_TTS_URL: "http://speech-server:8000/v1"
+  OPENAI_COMPATIBLE_TTS_MODEL: "tts-1"
+  OPENAI_COMPATIBLE_TTS_API_KEY: ""
+```
+
+Omit a variable to retain its saved value. An explicit empty key means no
+authentication; a non-empty environment key requires an environment URL.
+An environment-managed URL also locks API-key editing in the UI to prevent
+saving a key against the wrong server. A saved key is never forwarded to a
+different URL. URL and model must both be set (or both empty to disable).
+Environment-managed fields are read-only in the admin UI and are not written
+to the settings files; voice assignments remain editable and persistent.
+Invalid connection overrides leave the station using its configured defaults.

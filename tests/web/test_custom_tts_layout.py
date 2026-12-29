@@ -21,9 +21,10 @@ def test_custom_tts_controls_have_responsive_rows():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
-def test_custom_tts_cast_owns_its_controls_and_preview():
+@pytest.mark.parametrize("managed", [False, True])
+def test_custom_tts_cast_owns_its_controls_and_preview(managed):
     html = ADMIN_HTML.read_text()
-    start = html.index("async function loadCompatibleTts()")
+    start = html.index("function customTtsConnection()")
     end = html.index("async function discoverCompatibleTts(", start)
     # Execute the real loader with a tiny DOM double to verify row ownership,
     # accessible input labels, preserved values and the actual preview closure.
@@ -36,8 +37,9 @@ class Element {
   replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this.attributes[name] = value; }
 }
-const elements = Object.fromEntries(
-  ['customTtsUrl', 'customTtsModel', 'customTtsKey', 'customTtsCast'].map(id => [id, new Element('div')]));
+const fields = ['customTtsUrl', 'customTtsModel', 'customTtsKey',
+  'customTtsClearKey', 'customTtsEnvNote', 'customTtsCast'];
+const elements = Object.fromEntries(fields.map(id => [id, new Element('div')]));
 const ttsEl = id => elements[id];
 const document = { createElement: tag => new Element(tag) };
 const rows = [
@@ -46,16 +48,23 @@ const rows = [
   {category:'ads', name:'Ad A', default_engine:'edge', default_voice:'ad-id', voice:'voice-b'},
   {category:'sweeper', name:'Station voice', default_engine:'edge', default_voice:'station-id', voice:''},
 ];
-const apiResponse = async () => ({
-  response:{ok:true}, payload:{endpoint:'http://speech/v1', model:'model', characters:rows}
-});
+const managed = process.argv[1] === 'true';
+const apiResponse = async () => ({response:{ok:true}, payload:{
+  endpoint:'http://speech/v1', model:'model', characters:rows,
+  environment_fields:managed?['endpoint','model','api_key']:[]
+}});
 let customTtsLoaded = false, customTtsRows = [], status, audition;
 const ttsStatus = value => { status = value; };
 const previewCompatibleTts = (button, voice) => { audition = [button.attributes['aria-label'], voice]; };
 (async () => {
-  await eval(fs.readFileSync(0, 'utf8') + '\nloadCompatibleTts()');
+  const connection = await eval(fs.readFileSync(0, 'utf8') + '\nloadCompatibleTts().then(()=>customTtsConnection)');
   assert.equal(status, '');
   assert.equal(customTtsLoaded, true);
+  for(const name of ['customTtsUrl','customTtsModel','customTtsKey','customTtsClearKey'])
+    assert.equal(elements[name].disabled, managed);
+  elements.customTtsKey.value='proposed';
+  assert.deepEqual(connection(), managed?{}:{endpoint:'http://speech/v1',model:'model',api_key:'proposed'});
+  assert.equal(elements.customTtsEnvNote.hidden, !managed);
   assert.equal(elements.customTtsCast.children.length, 3);
   assert.equal(customTtsRows.length, 4);
   const items = elements.customTtsCast.children.flatMap(group => group.children.slice(1));
@@ -80,6 +89,11 @@ const previewCompatibleTts = (button, voice) => { audition = [button.attributes[
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     result = subprocess.run(
-        ["node", "-e", script], input=html[start:end], text=True, capture_output=True, timeout=10, check=False
+        ["node", "-e", script, str(managed).lower()],
+        input=html[start:end],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=False,
     )
     assert result.returncode == 0, result.stderr

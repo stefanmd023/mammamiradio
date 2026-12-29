@@ -8,7 +8,7 @@ Dates for published releases use Europe/Berlin.
 
 ## [Unreleased]
 
-- Configure an OpenAI-compatible speech server in Motore, discover and preview its voices, and assign them to presenters, ad characters and the station announcer. Existing voices remain the defaults; failed custom speech falls back to Edge.
+- Configure an OpenAI-compatible speech server in Motore, discover and preview its voices, and assign them to presenters, ad characters and the station announcer. Existing voices remain the defaults; failed custom speech falls back to Edge. Deployments can also override the speech server connection using environment variables.
 
 - The radio no longer goes silent for half a minute after "Smallest - Stories",
   one of the built-in songs.

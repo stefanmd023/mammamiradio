@@ -195,3 +195,69 @@ async def test_compatible_render_normalizes_audio_and_cleans_failed_response(tmp
         await tts.synthesize_compatible(settings, "Hello", "voice", output)
     assert not output.exists()
     assert not output.with_suffix(".raw.mp3").exists()
+
+
+def test_environment_connection_preserves_saved_configuration(tmp_path, monkeypatch):
+    saved = CompatibleTTS("http://saved/v1", "saved-model", "saved-key", {"hosts": {"Presenter": "voice-a"}})
+    saved.save(tmp_path, CompatibleTTS())
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_URL", "http://override/v1")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_MODEL", "override-model")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_API_KEY", "environment-key")
+    config = cast()
+    apply_settings(config, CompatibleTTS.load(tmp_path))
+    assert config.compatible_tts.endpoint == "http://override/v1"
+    assert config.compatible_tts.model == "override-model"
+    assert config.compatible_tts.api_key == "environment-key"
+    assert config.hosts[0].voice == "voice-a"
+    assert public_settings(config)["environment_fields"] == ["api_key", "endpoint", "model"]
+    assert "environment-key" not in json.dumps(public_settings(config))
+    previous = config.compatible_tts_saved
+    updated = previous.operator_update({"assignments": {"hosts": {"Presenter": "voice-b"}}})
+    updated.save(tmp_path, previous)
+    restored = CompatibleTTS.load(tmp_path)
+    assert (restored.endpoint, restored.model, restored.api_key) == ("http://saved/v1", "saved-model", "saved-key")
+    assert restored.assignments["hosts"]["Presenter"] == "voice-b"
+    assert "environment-key" not in (tmp_path / "tts_secrets.json").read_text()
+
+
+def test_environment_url_never_reuses_saved_key_for_another_server(monkeypatch):
+    saved = CompatibleTTS("http://saved/v1", "model", "saved-key")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_URL", "http://different/v1")
+    assert saved.with_environment().api_key == ""
+    with pytest.raises(ValueError, match="managed by environment"):
+        saved.operator_update({"api_key": "new-key"})
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_API_KEY", "")
+    assert saved.with_environment().api_key == ""
+
+
+def test_partial_saved_connection_and_invalid_overrides_keep_assignments(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_URL", "http://speech/v1")
+    saved = CompatibleTTS().operator_update({"model": "model", "assignments": {"hosts": {"Presenter": "voice-a"}}})
+    saved.save(tmp_path, CompatibleTTS())
+    assert CompatibleTTS.load(tmp_path).with_environment().model == "model"
+    monkeypatch.delenv("OPENAI_COMPATIBLE_TTS_URL")
+    config = cast()
+    apply_settings(config, CompatibleTTS.load(tmp_path))
+    assert config.hosts[0].engine == "edge"
+    assert public_settings(config)["characters"][0]["voice"] == "voice-a"
+    assert public_settings(config)["configuration_error"]
+    assert public_settings(config)["model"] == "model"
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_API_KEY", "deployment-key")
+    with pytest.raises(ValueError, match="requires OPENAI_COMPATIBLE_TTS_URL"):
+        saved.with_environment()
+
+
+def test_environment_model_only_and_explicit_disable(monkeypatch):
+    saved = CompatibleTTS("http://speech/v1", "saved-model", "saved-key", {"hosts": {"Presenter": "voice"}})
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_MODEL", "new-model")
+    assert saved.with_environment().model == "new-model"
+    assert saved.with_environment().api_key == "saved-key"
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_URL", "")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_TTS_MODEL", "")
+    config = cast()
+    apply_settings(config, saved)
+    assert config.compatible_tts.endpoint == ""
+    assert config.compatible_tts.api_key == ""
+    assert config.hosts[0].engine == "edge"
+    assert config.compatible_tts_saved.api_key == "saved-key"
+    assert public_settings(config)["characters"][0]["voice"] == "voice"

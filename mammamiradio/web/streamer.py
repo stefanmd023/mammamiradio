@@ -9866,16 +9866,16 @@ async def save_compatible_tts(request: Request, _: None = Depends(require_admin_
             for category, entries in changes.items()
         ):
             raise ValueError("Unknown character")
-        settings = config.compatible_tts.updated(body)
+        settings = config.compatible_tts_saved.operator_update(body)
     except ValueError as exc:
         raise HTTPException(400, detail=str(exc)) from None
     try:
-        settings.save(root_for(config), config.compatible_tts)
+        settings.save(root_for(config), config.compatible_tts_saved)
     except OSError:
         raise HTTPException(500, detail="Could not save voice settings") from None
     apply_settings(config, settings)
     state = request.app.state.station_state
-    state.compatible_tts = settings
+    state.compatible_tts = config.compatible_tts
     from mammamiradio.web.persistence import _rearm_cloud_voice_engine
 
     _rearm_cloud_voice_engine(state, "openai_compatible")
@@ -9890,7 +9890,7 @@ async def discover_compatible_tts(request: Request, _: None = Depends(require_ad
     if error is not None:
         return error
     try:
-        settings = request.app.state.config.compatible_tts.updated(body)
+        settings = request.app.state.config.compatible_tts_saved.operator_update(body).with_environment()
         return {"voices": await voices(settings)}
     except Exception:
         raise HTTPException(502, detail="Voice discovery unavailable; enter a voice ID manually") from None
@@ -9912,7 +9912,7 @@ async def preview_compatible_tts(request: Request, _: None = Depends(require_adm
     if not isinstance(text, str) or not text.strip() or len(text) > 300:
         raise HTTPException(400, detail="Preview text must contain 1–300 characters")
     try:
-        settings = request.app.state.config.compatible_tts.updated(body)
+        settings = request.app.state.config.compatible_tts_saved.operator_update(body).with_environment()
         with TemporaryDirectory() as folder:
             output = Path(folder) / "preview.mp3"
             await synthesize_compatible(settings, text, voice, output)
