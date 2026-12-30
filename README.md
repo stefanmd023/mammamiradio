@@ -201,6 +201,15 @@ Provider usage is charged to the API account behind your key; OpenAI API
 billing is separate from ChatGPT subscriptions. An OpenAI voice you configure yourself also needs a speech model
 pinned in `model_registry.toml`; none ships pinned.
 
+You can also use your own OpenAI-compatible speech server. In the admin control
+room, open **Motore → Configuration → Custom speech server**, set its API base
+URL and model, then discover or enter voice IDs for the presenters, ad voices
+and station announcer you want to replace. Unmapped characters keep their
+configured voices; failed custom renders use Edge. No paid voice key is
+required if your server needs none, but a separate AI writing key is still
+needed for generated host conversations. See [Custom speech server](docs/operations.md#custom-speech-server)
+for preview, persistence and optional Docker overrides.
+
 ## Privacy
 
 With the default Home-context setting, a fresh install starts off. The **Host

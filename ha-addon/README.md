@@ -62,6 +62,14 @@ partial pair is shown as incomplete. Keys saved through the old Configuration-ta
 by earlier versions move into the secrets file automatically the first time the
 updated add-on starts; non-empty file values win per key.
 
+For an OpenAI-compatible speech server, use **Motore → Configuration →
+Custom speech server** instead. This is separate from the AI writing keys.
+Set the server URL and model, optionally discover voices, then assign and
+preview voices for individual characters. The server must be reachable from
+the add-on. Unmapped characters keep their defaults; failed custom speech
+uses Edge. These settings are saved in the add-on data directory, not the
+Configuration tab.
+
 Jamendo is a separate, optional music source under **Motore → Setup → Music
 sources**. It is off by default and requires an explicit non-commercial-use
 acknowledgement. No signup is needed: the add-on brings its own Jamendo access,
