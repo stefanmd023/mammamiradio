@@ -140,6 +140,18 @@ longer appear in the add-on Configuration tab; keys saved there by older version
 the add-on's stored settings and moved into `/config/secrets.env` automatically the first time the
 updated add-on starts.
 
+An optional OpenAI-compatible speech server is configured in **Motore →
+Configuration → Custom speech server**, not in the Configuration tab. Set
+the reachable API base URL (usually ending in `/v1`), speech model and
+optional key. Discover or enter voice IDs, preview them and save. Unmapped
+characters retain their station voices; failed custom renders use Edge.
+The server receives the text to be spoken, so use a trusted endpoint.
+Mappings and its optional credential are persisted separately in the data
+directory as `tts_settings.json` and `tts_secrets.json`, not in
+`/config/secrets.env`. The latter file still holds the other provider keys.
+A speech server does not supply the AI writing key needed for generated
+host conversations.
+
 Because provider keys are no longer add-on options, a fresh install never puts them where
 `ha addons info <slug>` can print them. An install upgraded from an older version may still carry
 previously saved key values in Home Assistant's stored add-on settings. The first successful start of
@@ -371,6 +383,11 @@ continuity recovery ladder. It does not deliberately air a silent segment.
 **Check**: Keyless Edge TTS needs outbound access to Microsoft's speech service.
 Other voice services need working credentials and network access. In
 **Motore → Setup**, check provider status and the configured voice service.
+If you use a custom speech server, open **Motore → Configuration →
+Custom speech server**. Verify that the add-on can reach the base URL and
+that the model and selected voice are supported. Voice discovery is optional;
+manual voice IDs can still be previewed. Preview failure reports a server
+problem without falling back; live speech can use the configured Edge voice.
 The packaged starter rotation and recorded programming remain available while
 you repair generated speech.
 

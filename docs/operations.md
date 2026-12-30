@@ -140,6 +140,8 @@ Every variable the station reads, with its default and fallback. Model selection
 - `OPENAI_API_KEY`: script generation fallback through the active quality profile when Anthropic is unavailable. It also voices custom `engine = "openai"` voices, but only with a speech model pinned under `[tts.openai]` in `model_registry.toml`; none ships pinned, so those voices air on their Edge double
 - `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`: Azure Speech TTS for custom host/sweeper/ad voices routed to `engine = "azure"`; the shipped cast uses none. Both required together; if either is absent the voice falls back to its per-voice Edge fallback (never silence). Listeners never see the downgrade.
 - `ELEVENLABS_API_KEY`: ElevenLabs TTS for voices routed to `engine = "elevenlabs"`, the only paid speech key the shipped cast uses (hosts and ElevenLabs ad characters; the ident and two ad voices are free Edge voices). Absent key falls back to the per-voice Edge fallback. The one-key cast is an interim decision with a review date; see `docs/release-process.md`.
+- `OPENAI_COMPATIBLE_TTS_URL`, `OPENAI_COMPATIBLE_TTS_MODEL`: optional deployment overrides for the custom speech server's HTTP(S) API base URL and model. Omitted values use the saved UI settings; both must be set to enable mapped voices, or both empty to disable. Neither has a built-in value.
+- `OPENAI_COMPATIBLE_TTS_API_KEY`: optional bearer credential for that server. Omission uses the saved key only for the same URL; an empty value disables authentication, and a non-empty environment key requires an environment URL. Environment-managed fields are read-only in the UI and never copied to persisted settings. See [Custom speech server](#custom-speech-server).
 - `HA_TOKEN`: Home Assistant API token
 - `HA_URL`: Home Assistant API base URL (auto-set by the HA add-on to `http://supervisor/core`; direct Core installs normally use `http://host:8123`)
 - `HA_ENABLED`: force-enable HA integration (`true`/`1`/`yes`)
@@ -1348,3 +1350,62 @@ unchanged findings do not add weekly issue comments. The release gate still
 checks review age and pin liveness separately. See [the release
 contract](release-process.md#practical-sequencing-soak-hygiene) for the fields
 and renewal rules.
+
+
+### Custom speech server
+
+In the admin control room, open **Motore → Configuration → Custom speech server**.
+Supply the OpenAI-compatible HTTP(S) API base URL (including its API prefix,
+typically `/v1`, but not `/audio/speech`), speech model and optional API key.
+The server must implement `POST /audio/speech` with `model`, `input`, `voice`
+and `response_format: mp3`, returning audible MP3 audio. If it provides
+`GET /audio/voices`, **Discover voices** offers its voice IDs; otherwise type
+each ID manually. Discovery accepts a list of IDs or objects with `id` or
+`name`, including lists under `voices` or `data`. Named `aliases` are also
+included. **Preview** sends 1–300 characters to the chosen server without
+broadcasting or using an Edge fallback. The server must be reachable from
+the radio container, not just from the operator's browser.
+
+Choose voices for individual presenters, advertisement characters and the
+station announcer, then select **Save speech settings**. Blank voice fields
+retain the engine and voice configured in `radio.toml`, including that voice's
+original fallback. Setting a server URL and model alone does not switch the
+cast. Clear a single voice field and save to restore that character's default.
+Changes apply to new renders; buffered and prerecorded audio is unaffected.
+If custom speech fails, the mapped character uses its configured Edge
+fallback (or original Edge voice when configured for Edge). Custom TTS is not
+counted in the built-in paid-provider estimate, and does not replace the
+separate AI writing provider needed for generated conversations.
+
+Mappings are stored by category and exact character name in
+`tts_settings.json` beside the cache directory (`/data/tts_settings.json`
+in the standard container). Renaming a character exposes a new default entry;
+the old mapping is retained. The API key is stored separately in the
+owner-only `tts_secrets.json` in the same directory, not in the settings API
+or in `radio.toml`. Leave the key blank to retain it, select Remove saved API
+key to clear it, or change the URL to discard an old key. Back up these files
+securely, as the secret is plaintext. Only configure trusted speech servers:
+the selected server receives the text to be spoken. Clear both the URL and
+model to disable custom speech without deleting the assignments when neither
+field is deployment-managed.
+
+For Docker or standalone deployments, optional environment variables override
+the corresponding saved connection fields:
+
+```yaml
+environment:
+  OPENAI_COMPATIBLE_TTS_URL: "http://speech-server:8000/v1"
+  OPENAI_COMPATIBLE_TTS_MODEL: "tts-1"
+  OPENAI_COMPATIBLE_TTS_API_KEY: ""
+```
+
+Omit a variable to retain its saved value. An explicit empty key means no
+authentication; a non-empty environment key requires an environment URL.
+An environment-managed URL also locks API-key editing in the UI to prevent
+saving a key against the wrong server. A saved key is never forwarded to a
+different URL. URL and model must both be set (or both empty to disable).
+When disabling through environment variables, also unset or empty any
+environment API key.
+Environment-managed fields are read-only in the admin UI and are not written
+to the settings files; voice assignments remain editable and persistent.
+Invalid connection overrides leave the station using its configured defaults.

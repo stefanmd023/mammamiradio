@@ -12,6 +12,7 @@ Dates for published releases use Europe/Berlin.
   mapping, with bilingual labels and optional categorical state meanings.
   Home consent and mutes still apply; unmapped entities stay excluded and
   the public Casa card is hidden in private mode.
+- Configure an OpenAI-compatible speech server in Motore, discover and preview its voices, and assign them to presenters, ad characters and the station announcer. Existing voices remain the defaults; failed custom speech falls back to Edge. Deployments can also override the speech server connection using environment variables.
 
 ## [3.2.1] - 2026-12-28
 

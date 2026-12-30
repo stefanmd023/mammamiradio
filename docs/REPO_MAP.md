@@ -26,7 +26,9 @@ If you want to fix or extend X, look in Y. The folder hierarchy IS the mental mo
 | Generated ad/imaging layer cache                   | `mammamiradio/audio/synth_cache.py`          |
 | Station imaging stingers, beds, and recipe resolver | `mammamiradio/audio/imaging.py`             |
 | Ad-recipe schema contract                          | `mammamiradio/audio/imaging_schema.py`       |
-| Edge / OpenAI / Azure / ElevenLabs TTS synthesis   | `mammamiradio/audio/tts.py`                  |
+| Edge / OpenAI / Azure / ElevenLabs / compatible TTS synthesis | `mammamiradio/audio/tts.py`       |
+| Compatible speech HTTP client and voice discovery  | `mammamiradio/audio/compatible_tts.py`       |
+| Custom speech settings, name mappings and credentials | `mammamiradio/core/tts_settings.py`      |
 | Audio quality gate (duration, silence checks)      | `mammamiradio/audio/audio_quality.py`        |
 | Voice catalog (Edge, OpenAI, Azure voice IDs)      | `mammamiradio/audio/voice_catalog.py`        |
 | Generate TTS audition clips and manifest           | `scripts/audition_tts_voices.py`            |

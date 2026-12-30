@@ -1185,7 +1185,26 @@ line remains the sole input to transcript metadata, safety/language guards,
 memory, accounting, and any Edge fallback, so a failed V3 request cannot make a
 fallback voice read markup aloud.
 
-Fallback chain: cloud TTS failure or missing credentials →
+**OpenAI-compatible custom speech:** distinct from the OpenAI provider and
+its registry model. At startup and after an admin save,
+`core/tts_settings.py` overlays exact-name assignments by category
+(`hosts`, `ads`, `sweeper`) onto the original station cast if both the API
+base URL and model are configured. Unmapped roles keep their original engine
+and voice; the station announcer is a single named sweeper entry. Connection
+environment variables override the saved settings without being persisted.
+The effective route is `openai_compatible`, using `audio/compatible_tts.py`
+for speech requests and optional voice discovery. An optional bearer key is
+separate from `OPENAI_API_KEY`. Requests do not follow redirects, have a
+15-second total HTTP deadline, and cap speech responses at 10 MiB and
+discovery responses at 512 KiB. Speech passes through the usual normalization,
+tempo handling and audible-audio gate before queue admission. A failed
+custom render uses the role's existing Edge fallback; previews instead
+report the failure directly. Only newly rendered speech uses changes to the
+cast. Custom speech has no built-in provider-cost estimate. See
+[Custom speech server](operations.md#custom-speech-server) for configuration
+precedence, persistence and trust requirements.
+
+Fallback chain: cloud or custom TTS failure or missing credentials →
 `edge_fallback_voice` (so the role falls back to its own Edge voice, not a
 stranger) → the house Edge fallback → `TTSUnavailableError`. The final failure
 deletes partial speech files and lets required voice reach the producer's
@@ -1672,6 +1691,10 @@ Host or genuine HA-ingress rule described under [CSRF protection](#csrf-protecti
 | `/api/hosts` | GET | Admin | List hosts with personality settings |
 | `/api/hosts/{host_name}/personality` | PATCH | Admin | Patch host personality axes (energy, warmth, chaos) |
 | `/api/hosts/{host_name}/personality/reset` | POST | Admin | Reset host personality to defaults |
+| `/api/tts/settings` | GET | Admin | Effective custom speech connection, key-presence flag, deployment-managed fields, configuration error and cast assignments with original defaults; never returns the API key |
+| `/api/tts/settings` | POST | Admin | Validate and persist editable connection fields and current cast assignments, apply them to future renders; rejects deployment-managed fields and unknown characters |
+| `/api/tts/voices` | POST | Admin | Discover voice IDs from the proposed or effective connection without saving settings; unavailable discovery returns 502 |
+| `/api/tts/preview` | POST | Admin | Render 1–300 characters of preview text with a selected voice as non-cacheable MP3 without saving settings, adding it to the queue, or using fallback; failure returns 502 |
 | `/api/pacing` | GET | Admin | Current pacing configuration |
 | `/api/pacing` | PATCH | Admin | Patch pacing fields (songs between banter, ad spots per break, etc.); malformed bodies return 422, values are clamped to safe floors/ceilings, and HA add-on saves commit through Supervisor before live mutation |
 | `/api/setup/save-keys` | POST | Admin (active setup) | Save API keys via dashboard |
@@ -1898,7 +1921,9 @@ The rich path is richer, but the failure path still produces a stream.
 | `mammamiradio/audio/synth_cache.py` | reusable `synth_*.mp3` cache for generated ad/imaging layers |
 | `mammamiradio/audio/normalizer.py` | ffmpeg helpers for normalization, mixing, tones, bumpers, bleed, and SFX |
 | `mammamiradio/audio/audio_quality.py` | Audio quality gate: duration and silence checks before segments reach the queue |
-| `mammamiradio/audio/tts.py` | TTS synthesis (Edge, OpenAI, Azure Speech, ElevenLabs) |
+| `mammamiradio/audio/tts.py` | TTS synthesis (Edge, OpenAI, Azure Speech, ElevenLabs, compatible speech) |
+| `mammamiradio/audio/compatible_tts.py` | Compatible speech HTTP client and optional voice discovery |
+| `mammamiradio/core/tts_settings.py` | Name-keyed speech assignments, connection precedence and secret storage |
 | `mammamiradio/audio/voice_catalog.py` | Edge, OpenAI, and curated Azure voice ID catalogs |
 | `scripts/audition_tts_voices.py` | Local audition clips and manifest generation for configured/catalog TTS voices |
 | `scripts/first-listen-lab.sh` | Isolated local Home Assistant + VLC speaker lab lifecycle and radio-only reset commands |

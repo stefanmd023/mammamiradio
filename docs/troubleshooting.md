@@ -439,6 +439,40 @@ check the post-air extractor path separately:
   pinned `youtube_id`; when it is missing, persona updates may still write but
   no song-cue row is added.
 
+## Custom speech server voices are missing or sound different
+
+Open **Motore → Configuration → Custom speech server** and check:
+
+- **No change to the voice:** confirm that the character has an explicit voice
+  ID and that you saved the settings. Blank fields use the original station
+  voice. Already buffered, cached finished breaks and prerecorded clips do not
+  change when you change an assignment; listen to newly rendered speech.
+- **Discovery fails:** not all compatible servers provide `GET /audio/voices`.
+  Enter a voice ID supported by the server manually and preview it.
+- **Preview fails:** verify the HTTP(S) base URL (including the API prefix,
+  typically `/v1`), model, optional bearer key and voice ID. Check that the
+  radio container can reach the server and that it returns audible MP3 from
+  `POST /audio/speech`. Responses that time out, are malformed, exceed the
+  size limit or contain silent audio fail validation. Preview never uses Edge.
+- **Preview works but a live voice sounds different:** check the log for
+  `Compatible TTS failed` or a `TTS fallback provider=openai_compatible`
+  record. Failed custom renders use the character's Edge fallback; the next
+  custom render can try the server again. If Edge is also unavailable, normal
+  speech failure and continuity recovery apply.
+- **Connection fields are read-only:** deployment environment variables take
+  precedence. Change those in the deployment and recreate or restart with
+  the new environment rather than repeatedly saving the UI.
+- **Assignments disappeared after redeployment:** confirm that the same
+  persistent data directory (the parent of the cache directory) is mounted.
+  Its `tts_settings.json` holds name mappings and `tts_secrets.json` holds
+  saved credentials. A renamed character uses its default until mapped again.
+  Keep both files out of shared logs and support bundles.
+
+To turn custom speech off without losing mappings, clear both editable
+connection fields or set both deployment overrides to empty and unset or
+empty any environment API key. See
+[Custom speech server](operations.md#custom-speech-server) for the full setup.
+
 ## Host voice sounds different than expected
 
 If a host configured with `engine = "openai"` sounds like a different voice, OpenAI TTS likely failed and the host fell back to Edge TTS.

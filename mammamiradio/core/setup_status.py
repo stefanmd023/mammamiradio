@@ -166,7 +166,7 @@ _SPEECH_KEY_STEPS: tuple[tuple[str, str], ...] = (
 
 
 def cast_cloud_speech_engines(config: StationConfig) -> list[str]:
-    """Return the cloud speech engines the on-air cast uses, sorted.
+    """Return the non-Edge speech engines the on-air cast uses, sorted.
 
     Counts the hosts, the airtime-approved ad voices and the station ident.
     Staged ad candidates never air, so their engines do not count.
@@ -184,6 +184,8 @@ def cloud_speech_engine_ready(config: StationConfig, engine: str) -> bool:
     Without a registry-pinned OpenAI speech model, OpenAI voices use their Edge
     doubles even when the key is present.
     """
+    if engine == "openai_compatible":
+        return bool(config.compatible_tts.endpoint and config.compatible_tts.model)
     if engine == "openai":
         return bool(config.openai_api_key and config.models.tts_model("openai"))
     if engine == "azure":
@@ -201,6 +203,8 @@ def _speech_key_next_action(config: StationConfig, speech_engines: list[str]) ->
         if engine in speech_engines and (engine != "openai" or config.models.tts_model("openai"))
     ]
     if not steps:
+        if "openai_compatible" in speech_engines:
+            return "Custom speech server credentials are managed in Motore → Custom speech server."
         return "This cast uses only the free voices, so no voice key is needed."
     if len(steps) == 1:
         return f"Add {steps[0]} for the premium voices."
@@ -805,6 +809,7 @@ def build_setup_status(
     has_llm = bool(config.anthropic_api_key or config.openai_api_key)
     speech_engines = cast_cloud_speech_engines(config)
     has_cloud_tts = any(cloud_speech_engine_ready(config, engine) for engine in speech_engines)
+    has_custom_tts = "openai_compatible" in speech_engines and cloud_speech_engine_ready(config, "openai_compatible")
     guided_setup = build_guided_setup(
         config,
         state,
@@ -864,7 +869,9 @@ def build_setup_status(
             "required_label": "Optional for premium voices",
             "status": "configured" if has_cloud_tts else "missing",
             "summary": (
-                "Premium voices are connected. Any voice without its key uses a free voice."
+                "A custom speech server is configured. Other voices retain their configured providers."
+                if has_custom_tts
+                else "Premium voices are connected. Any voice without its key uses a free voice."
                 if has_cloud_tts
                 else "No premium voice key for this cast yet. The station runs on the free voices until you add one."
             ),

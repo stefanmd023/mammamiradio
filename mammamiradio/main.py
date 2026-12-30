@@ -849,6 +849,7 @@ async def startup():
     logger.info("Loaded %d tracks", len(tracks))
 
     state = StationState(
+        compatible_tts=config.compatible_tts,
         playlist=tracks,
         playlist_source=playlist_source,
         startup_source_error=startup_source_error,

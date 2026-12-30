@@ -3601,6 +3601,7 @@ def _runtime_provider_label(provider: str) -> str:
     labels = {
         "anthropic": "Anthropic",
         "openai": "OpenAI",
+        "openai_compatible": "Custom speech server",
         "azure": "Azure Speech",
         "elevenlabs": "ElevenLabs",
         "mixed_tts": "Mixed TTS",
@@ -9842,6 +9843,86 @@ async def hot_reload_modules(request: Request, _: None = Depends(require_admin_a
                 "retryable": True,
             },
         )
+
+
+@router.get("/api/tts/settings")
+async def get_compatible_tts(request: Request, _: None = Depends(require_admin_access)):
+    from mammamiradio.core.tts_settings import public_settings
+
+    return public_settings(request.app.state.config)
+
+
+@router.post("/api/tts/settings")
+async def save_compatible_tts(request: Request, _: None = Depends(require_admin_access)):
+    from mammamiradio.core.tts_settings import apply_settings, public_settings, root_for
+
+    body, error = await read_json_object(request)
+    if error is not None:
+        return error
+    config = request.app.state.config
+    try:
+        # Keep old names, but only allow new changes to the currently visible cast.
+        rows = public_settings(config)["characters"]
+        allowed = {(row["category"], row["name"]) for row in rows}
+        changes = body.get("assignments", {})
+        if not isinstance(changes, dict) or any(
+            not isinstance(entries, dict) or any((category, name) not in allowed for name in entries)
+            for category, entries in changes.items()
+        ):
+            raise ValueError("Unknown character")
+        settings = config.compatible_tts_saved.operator_update(body)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from None
+    try:
+        settings.save(root_for(config), config.compatible_tts_saved)
+    except OSError:
+        raise HTTPException(500, detail="Could not save voice settings") from None
+    apply_settings(config, settings)
+    state = request.app.state.station_state
+    state.compatible_tts = config.compatible_tts
+    from mammamiradio.web.persistence import _rearm_cloud_voice_engine
+
+    _rearm_cloud_voice_engine(state, "openai_compatible")
+    return public_settings(config)
+
+
+@router.post("/api/tts/voices")
+async def discover_compatible_tts(request: Request, _: None = Depends(require_admin_access)):
+    from mammamiradio.audio.compatible_tts import voices
+
+    body, error = await read_json_object(request)
+    if error is not None:
+        return error
+    try:
+        settings = request.app.state.config.compatible_tts_saved.operator_update(body).with_environment()
+        return {"voices": await voices(settings)}
+    except Exception:
+        raise HTTPException(502, detail="Voice discovery unavailable; enter a voice ID manually") from None
+
+
+@router.post("/api/tts/preview")
+async def preview_compatible_tts(request: Request, _: None = Depends(require_admin_access)):
+    from tempfile import TemporaryDirectory
+
+    from mammamiradio.audio.tts import synthesize_compatible
+
+    body, error = await read_json_object(request)
+    if error is not None:
+        return error
+    voice = body.get("voice")
+    text = body.get("text", "Hello! This is your radio station.")
+    if not isinstance(voice, str) or not voice.strip() or len(voice) > 256:
+        raise HTTPException(400, detail="Enter a voice ID")
+    if not isinstance(text, str) or not text.strip() or len(text) > 300:
+        raise HTTPException(400, detail="Preview text must contain 1–300 characters")
+    try:
+        settings = request.app.state.config.compatible_tts_saved.operator_update(body).with_environment()
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "preview.mp3"
+            await synthesize_compatible(settings, text, voice, output)
+            return Response(output.read_bytes(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+    except Exception:
+        raise HTTPException(502, detail="Speech preview failed; check the URL, model and voice") from None
 
 
 @router.get("/api/pacing")

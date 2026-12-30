@@ -23,6 +23,10 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       # Optional: ElevenLabs API key (premium voices for the hosts and ads)
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      # Optional: OpenAI-compatible speech connection overrides. Uncomment only when managed by deployment.
+      # - OPENAI_COMPATIBLE_TTS_URL
+      # - OPENAI_COMPATIBLE_TTS_MODEL
+      # - OPENAI_COMPATIBLE_TTS_API_KEY
       # Optional: Home Assistant
       - HA_TOKEN=${HA_TOKEN:-}
       - HA_URL=${HA_URL:-}

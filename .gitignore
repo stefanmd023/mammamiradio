@@ -52,3 +52,9 @@ output/
 # stays so a leftover copy never shows up in git status or the media-proof
 # snapshot; it is safe to delete.
 uv.lock
+
+# Operator speech configuration and credentials (runtime only).
+tts_settings.json
+tts_secrets.json
+.tts_settings.json.*
+.tts_secrets.json.*

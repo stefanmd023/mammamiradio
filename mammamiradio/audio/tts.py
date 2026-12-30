@@ -24,6 +24,7 @@ import httpx
 import openai
 
 from mammamiradio.audio.audio_quality import AudioQualityError
+from mammamiradio.audio.compatible_tts import speech as compatible_speech
 from mammamiradio.audio.imaging_schema import MAX_RECIPE_GAIN_DB, MIN_RECIPE_GAIN_DB
 from mammamiradio.audio.normalizer import (
     DEFAULT_CONCAT_SILENCE_MS,
@@ -49,6 +50,7 @@ from mammamiradio.audio.voice_catalog import (
     is_openai_voice as _catalog_is_openai_voice,
 )
 from mammamiradio.core.models import DialogueLine, HostPersonality
+from mammamiradio.core.tts_settings import ENGINE as COMPATIBLE_ENGINE
 from mammamiradio.hosts.ad_creative import DISCLAIMER_ROLE, AdPart, AdScript, AdVoice
 
 if TYPE_CHECKING:
@@ -1161,6 +1163,23 @@ async def synthesize_elevenlabs(
     return output_path
 
 
+async def synthesize_compatible(settings, text, voice, output_path, *, loudnorm=True, tempo=1.0):
+    """Render and validate compatible speech without charging cloud usage."""
+    raw_path = output_path.with_suffix(".raw.mp3")
+    try:
+        async with _HEAVY_SEM:
+            raw_path.write_bytes(await compatible_speech(settings, text, voice))
+            await asyncio.to_thread(_normalize_tolerating_tempo, raw_path, output_path, loudnorm, tempo)
+            if not await asyncio.to_thread(_has_audible_audio, output_path):
+                raise TTSUnavailableError("Compatible TTS returned silent audio")
+        return output_path
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
+    finally:
+        raw_path.unlink(missing_ok=True)
+
+
 async def synthesize(
     text: str,
     voice: str,
@@ -1442,6 +1461,28 @@ async def synthesize(
         else:
             fallback_reason = "missing_credentials"
             logger.warning("ElevenLabs TTS requested but ELEVENLABS_API_KEY not set, using edge-tts")
+        voice = fallback_voice
+    elif engine == COMPATIBLE_ENGINE:
+        try:
+            await synthesize_compatible(
+                state.compatible_tts if state else None,
+                text,
+                voice,
+                output_path,
+                loudnorm=loudnorm,
+                tempo=tempo,
+            )
+            _record_tts_runtime_state(
+                state,
+                engine=engine,
+                current_provider=engine,
+                fallback_active=False,
+                reason="",
+            )
+            return output_path
+        except Exception as exc:
+            fallback_reason = f"provider_error:{type(exc).__name__}"
+            logger.warning("Compatible TTS failed (%s); using Edge fallback", type(exc).__name__)
         voice = fallback_voice
     elif engine != "edge":
         fallback_reason = "unknown_engine"
