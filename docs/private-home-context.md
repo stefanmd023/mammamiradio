@@ -184,6 +184,18 @@ operator action; retain the existing persistent data mount. Use the
 commit-specific tag to pin a tested build. The workflow does not build the
 official Home Assistant add-on or change a running station.
 
+The personal combined deployment branch `private-fullcontext-tts` merges
+the private Home feature and OpenAI-compatible speech feature. Its separate
+AMD64 workflow publishes `fullcontext-tts` and
+`fullcontext-tts-<first 12 SHA characters>` after offline Home and speech
+tests. The original `fullcontext` tags are not updated by this workflow.
+When switching images, keep the same persistent `/data` mount, including
+the private Home mapping in `cache/state/` and any `tts_settings.json` or
+`tts_secrets.json` files at the data root. No conversion is needed. To roll
+back, recreate the container using your previous image tag and the same
+data mount. Back up the data mount before changing images.
+
+
 ## Rollback
 
 Remove or set `MAMMAMIRADIO_HA_PRIVATE_FULL_CONTEXT=false` and restart using the

@@ -1,0 +1,97 @@
+name: Private Home context and custom TTS (standalone AMD64)
+
+on:
+  push:
+    branches: [private-fullcontext-tts]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-fullcontext-tts-build
+  cancel-in-progress: true
+
+jobs:
+  build-test-publish:
+    if: github.ref == 'refs/heads/private-fullcontext-tts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
+
+      - name: Validate bundled media rights
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python scripts/media-proof.py --quick --output media-proof.json
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build candidate
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mammamiradio:combined-ci
+          cache-from: type=gha,scope=private-fullcontext-tts
+          cache-to: type=gha,scope=private-fullcontext-tts,mode=max
+
+      - name: Offline image and Home-context tests
+        run: |
+          docker run --rm --network none --entrypoint python mammamiradio:combined-ci -m pip check
+          docker run --rm --network none --entrypoint python \
+            -e PYTHON_DOTENV_DISABLED=1 \
+            -v "$GITHUB_WORKSPACE/tests/home:/tests/home:ro" \
+            mammamiradio:combined-ci -m unittest discover -s /tests/home -p 'test_private_context*.py' -v
+          docker run --rm --network none --entrypoint python \
+            -e PYTHON_DOTENV_DISABLED=1 \
+            -v "$GITHUB_WORKSPACE/tests/core:/tests/core:ro" \
+            mammamiradio:combined-ci -m unittest discover -s /tests/core -p 'test_private_openai_probe.py' -v
+
+      - name: Build disposable speech-test image
+        run: |
+          docker build --builder default --tag mammamiradio:combined-test --file - . <<'DOCKERFILE'
+          FROM mammamiradio:combined-ci
+          USER root
+          COPY requirements-dev.txt /tmp/requirements-dev.txt
+          RUN pip install --no-cache-dir -r /tmp/requirements-dev.txt && pip check
+          USER radio
+          DOCKERFILE
+
+      - name: Offline compatible speech tests
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -e PYTHON_DOTENV_DISABLED=1 -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+            mammamiradio:combined-test -m pytest -p no:cacheprovider -q \
+            tests/core/test_compatible_tts.py \
+            tests/core/test_combined_compatible_tts.py \
+            tests/audio/test_tts.py::test_compatible_tts_falls_back_to_configured_edge_voice \
+            tests/web/test_streamer_routes_extended.py -k compatible_tts
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="fullcontext-tts-${GITHUB_SHA:0:12}"
+          docker tag mammamiradio:combined-ci "$image:$tag"
+          docker tag mammamiradio:combined-ci "$image:fullcontext-tts"
+          docker push "$image:$tag"
+          docker push "$image:fullcontext-tts"
