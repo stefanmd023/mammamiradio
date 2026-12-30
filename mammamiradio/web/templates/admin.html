@@ -2651,9 +2651,10 @@ body[data-first-listen-entry="complete"] #first-listen-panel{display:none!import
               <datalist id="customTtsVoices"></datalist>
               <label class="key-field"><span>Preview text</span>
                 <input class="input" id="customTtsPreviewText" maxlength="300" value="Hello! This is your radio station."></label>
+              <div style="font-size:12px;color:var(--cream-dk)">Leave a voice field blank to keep that character's original TTS provider and voice, even when a custom speech server is configured.</div>
               <div id="customTtsCast" class="custom-tts-cast"></div>
               <audio id="customTtsAudio" controls hidden style="width:100%"></audio>
-              <div style="font-size:12px;color:var(--cream-dk)">Blank voice fields use the station default. Custom voices fall back to Edge if speech fails. When not deployment-managed, clear the URL and model to disable the custom server without losing assignments.</div>
+              <div style="font-size:12px;color:var(--cream-dk)">Custom voices fall back to Edge if speech fails. When not deployment-managed, clear the URL and model to disable the custom server without losing assignments.</div>
               <button type="button" class="btn btn-util" data-stopped-exempt onclick="saveCompatibleTts(this)">Save speech settings</button>
               <div id="customTtsStatus" role="status" aria-live="polite"></div>
             </div>

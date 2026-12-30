@@ -14,6 +14,11 @@ ADMIN_HTML = Path(__file__).resolve().parents[2] / "mammamiradio" / "web" / "tem
 def test_custom_tts_controls_have_responsive_rows():
     html = ADMIN_HTML.read_text()
     assert 'id="customTtsCast" class="custom-tts-cast"' in html
+    note = (
+        "Leave a voice field blank to keep that character's original TTS provider and voice, "
+        "even when a custom speech server is configured."
+    )
+    assert html.index(note) < html.index('id="customTtsCast"')
     assert "grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;" in html
     assert ".custom-tts-row { grid-template-columns: minmax(0, 1fr) auto;" in html
     assert ".custom-tts-name { grid-column: 1 / -1; }" in html
