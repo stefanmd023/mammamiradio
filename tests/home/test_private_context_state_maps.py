@@ -53,7 +53,7 @@ class StateMapTests(unittest.TestCase):
             row(APPLIANCE, {"on": {"label": "Active", "casual": "false"}}),
             row(APPLIANCE, {"on": "<bad>"}),
             row("camera.example", {"on": "Active"}),
-            row("weather.example", {"sunny": "Sunny"}),
+            row("weather.example_conditions", {"sunny": "Sunny"}),
         ):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):

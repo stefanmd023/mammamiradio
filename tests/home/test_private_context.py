@@ -38,10 +38,10 @@ def snapshot():
         },
         "sensor.example_laundry": {"state": "100", "attributes": {"device_class": "power"}},
         "light.example_living_room": {"state": "on", "attributes": {"brightness": 200}},
-        "switch.unselected": {"state": "on"},
+        "switch.example_unselected": {"state": "on"},
         "camera.unselected": {"state": "streaming"},
         "sun.sun": {"state": "above_horizon"},
-        "weather.example": {
+        "weather.example_conditions": {
             "state": "sunny", "attributes": {"temperature": 21, "temperature_unit": "°C"}
         },
     }
@@ -76,22 +76,22 @@ class PrivateContextTests(unittest.TestCase):
         self.assertEqual(authorization.bindings.identity, parse_private_bindings(reversed_profile).identity)
         self.assertNotEqual(
             authorization.bindings.identity,
-            parse_private_bindings({"version": 1, "entities": ["switch.example"]}).identity,
+            parse_private_bindings({"version": 1, "entities": ["switch.example_device"]}).identity,
         )
         with patch.dict(os.environ, {PRIVATE_CONTEXT_ENV: "false"}):
             self.assertIsNone(load_private_authorization(self.directory))
 
     def test_invalid_profiles_are_not_grants(self):
         invalid = [
-            {"version": 2, "entities": ["switch.example"]},
+            {"version": 2, "entities": ["switch.example_device"]},
             {"version": 1, "entities": []},
             {"version": 1, "entities": ["camera.example"]},
-            {"version": 1, "entities": ["person.example"]},
-            {"version": 1, "entities": ["lock.example"]},
-            {"version": 1, "entities": ["switch.example", "switch.example"]},
-            {"version": 1, "entities": ["switch.mammamiradio_example"]},
-            {"version": 1, "entities": [{"entity_id": "switch.example", "label": "<instruction>"}]},
-            {"version": 1, "entities": [{"entity_id": "switch.example", "role": "weather"}]},
+            {"version": 1, "entities": ["person.example_resident"]},
+            {"version": 1, "entities": ["lock.example_door"]},
+            {"version": 1, "entities": ["switch.example_device", "switch.example_device"]},
+            {"version": 1, "entities": ["sensor.mammamiradio_listeners"]},
+            {"version": 1, "entities": [{"entity_id": "switch.example_device", "label": "<instruction>"}]},
+            {"version": 1, "entities": [{"entity_id": "switch.example_device", "role": "weather"}]},
         ]
         for document in invalid:
             with self.subTest(document=document):
@@ -148,7 +148,7 @@ class PrivateContextTests(unittest.TestCase):
         bindings = parse_private_bindings(PROFILE)
         observations = [
             DirectorObservation("input_boolean.example_oven", "input_boolean", "on", score=3),
-            DirectorObservation("switch.unselected", "switch", "on", score=9),
+            DirectorObservation("switch.example_unselected", "switch", "on", score=9),
         ]
         normal = HomeContextDirector(bindings=bindings)
         normal.observe(observations, policy_revision=0)

@@ -34,6 +34,10 @@ If you want to fix or extend X, look in Y. The folder hierarchy IS the mental mo
 | Detached preview value (useful / ambient / empty)  | `mammamiradio/home/context_value.py`         |
 | HA speaker discovery + Media Source playback       | `mammamiradio/home/ha_playback.py`           |
 | Install-scoped Home authorization projection       | `mammamiradio/home/authorization.py`         |
+| Fork-only local Home mapping validation and identity | `mammamiradio/home/private_context.py`     |
+| Immutable Home bindings and categorical state meanings | `mammamiradio/home/bindings.py`        |
+| Home compatibility and consent-aware mode selection | `mammamiradio/home/compatibility.py`        |
+| Private standalone fork setup and image workflow    | [Private Home context](private-home-context.md), `.github/workflows/private-home-context.yml` |
 | Legacy Home install-origin + provenance bridge     | `mammamiradio/home/migration.py`             |
 | Home Context Director selection / lifecycle        | `mammamiradio/home/context_director.py`      |
 | HA event derivation (diffs, pruning)               | `mammamiradio/home/ha_enrichment.py`         |

@@ -1347,7 +1347,43 @@ installation authorization. The compatibility behavior below is part of
 - Hard mutes remain independent of verification and consent. An unlocking door
   never establishes who arrived.
 
-The broader behavior below applies only while verified Home access is enabled:
+### Explicit local authorization (personal standalone fork)
+
+The fork adds `HomeAuthorizationMode.PRIVATE`, not a new official Home Profile.
+`home/compatibility.py` first resolves upstream evidence and consent.
+Only an already resolved narrow result can select the fork-only mapping via
+`home/private_context.py`; a verified legacy profile remains legacy and
+unreadable evidence stays unresolved. Validation requires
+`MAMMAMIRADIO_HA_PRIVATE_FULL_CONTEXT` to be enabled and a valid owner-only
+version 1 mapping. The replacement authorization retains the existing
+compatibility status, consent requirement and consent grant. It never writes
+legacy evidence or changes the stored narrow consent receipt. With the fork
+option disabled, the upstream cap again applies unchanged.
+
+`home/authorization.py` projects ordinary coarse ambient context plus the
+exactly selected entities, limited by allowed domains, bounded state values
+and specific scalar attributes. Explicit categorical mappings in
+`home/bindings.py` supply bilingual meanings; unmapped states are excluded.
+The private projection also passes through the normal sensitive-state filters
+before event, ritual and radio-event consumers, so selecting an entity does
+not bypass those filters. The producer's timer lane and event and director
+consumers retain entity selection, the normal consent gate and hard mutes.
+Casual appliance cues use the existing director rotation and cooldown;
+`casual: false` suppresses a mapped state's casual director cue only.
+AI-generated entity labels remain restricted to legacy authorization.
+
+A canonical hash of the mapping establishes a separate binding identity.
+Adoption at the existing segment boundary invalidates the Home context cache
+and preview proof, rebuilds the director, and purges running-gag buckets for
+entities no longer permitted. The admin setup projection adds
+`guided_setup.home_context.compatibility.scope = "private"`; public
+`/public-status` omits Casa mood/moment content in private mode.
+This does not make the audio, generated script or historical admin diagnostics
+private from their authorized recipients. See the [operator mapping guide](private-home-context.md)
+for configuration and limits.
+
+The broader behavior below applies only while verified Home access is enabled;
+where stated above, the private fork uses its bounded subset instead:
 
 - `ha_context.py` polls the Home Assistant REST API state snapshot on the configured prompt-context interval (default 300s, disable with `ha_context_enabled = false`) and filters it through a default-deny privacy layer
 - sensitive domains (`device_tracker`, `camera`, `alarm_control_panel`), free-text helper domains (`input_text`, `text`), and telemetry/config entities are excluded before prompt assembly
@@ -1607,7 +1643,7 @@ Host or genuine HA-ingress rule described under [CSRF protection](#csrf-protecti
 | `/readyz` | GET | Public | Readiness probe with queue depth and explicit `ready`, `starting`, or `stopped` status; listener-accepted audio proves readiness even during startup grace, while a persisted operator stop returns `503 stopped`. The packaged First Listen prelude counts as accepted audio: it is paced in real time, so on a cold install no listener reaches the shared hub for roughly 23 seconds, and a station audibly covering the speaker must not report `starting` (or trip the silence watchdog) for that whole opening |
 | `/public-status` | GET | Public | Current segment, recent log, the real queued segments only (`upcoming_mode` is `queued` when render-ready audio exists and `building` when no render-ready segment exists yet), process-local `ad_experiment` completion counts, `playback_actions.skip_would_bridge` (whether cutting the current segment right now would have to bridge to forced music — true whenever no immediately playable queued or reserved audio remains, which can diverge from `upcoming_mode` since a queued segment can be render-ready but not itself playable, e.g. banned or stale), and `stream.audio_format` (the canonical encoding contract — see "Stream audio format metadata" below) |
 | `/status` | GET | Admin | Full admin JSON: queue depth, uptime, scripts, `consumption` (session AI cost estimate, unpriced-model flag, and fixed-key cost breakdown for host scripts, transitions, ads, post-air memory extraction, and TTS), anonymous `listener_session` diagnostics (epoch, phase, active duration, pending persona count, and companionship cue state), HA context, errors, `provider_health`, `runtime_status` (normalized provider state, session failover event history, `bridge_health` rescue-bridge telemetry, `rescue_rotation` cached-music cooldown telemetry, `producer_headroom` readiness, bounded `render_timings` diagnostics, and `continuity_slot` — the admin-only projection of any reserved capacity-exempt safety audio, `{label, duration_sec, audio_source, reservation_id}` or `null` — see operations.md), `production` (the live "In produzione" feed — `current` is the phase the producer is building right now, `recent` is a bounded trail of just-finished work; admin-only, never in `/public-status`), `current_track_preference`, `moments_admin` (Moment Receipts full trail, ≤25 rows — see "Moment Receipts"), and `playlist_page` (`{total, offset, limit, has_more, revision}`). Accepts `?playlist_offset=0&playlist_limit=80` (max 200) for lazy loading. |
-| `/api/setup/status` | GET | Admin (active setup) | First-run setup status, detected run mode, station mode, canonical `guided_setup` stages, and `first_listen`, `source_readiness`, `speaker`, `verification`, and `privacy` projections |
+| `/api/setup/status` | GET | Admin (active setup) | First-run setup status, detected run mode, station mode, canonical `guided_setup` stages, and `first_listen`, `source_readiness`, `speaker`, `verification`, and `privacy` projections; the personal fork marks active private authorization in `guided_setup.home_context.compatibility.scope` |
 | `/api/setup/recheck` | POST | Admin (active setup) | Re-run setup probes |
 | `/api/setup/first-listen/players` | POST | Admin (active setup) | Discover compatible-looking Home Assistant `media_player` targets without starting playback |
 | `/api/setup/first-listen/play` | POST | Admin (active setup) | Ask one selected player to start `media-source://mammamiradio/live` and record the accepted attempt |

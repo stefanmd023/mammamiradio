@@ -2,16 +2,20 @@
 
 This temporary extension is for an operator's own **standalone Docker** installation.
 It is not the official Home Profile feature and does not claim legacy compatibility.
-Nothing changes by default. Keep the station and its audio stream private to
-listeners who may hear the approved household information.
+Nothing changes by default. This is not a Home Assistant add-on option.
+Keep the station and its audio stream private to listeners who may hear the
+approved household information.
 
 ## Setup
 
 1. Back up the current persistent data directory before changing the image.
-2. On the Docker host, create `cache/state/private_home_context.json` inside the
-   directory mounted as `/data` (assuming the default cache directory).
-   The file must be owned by the container's runtime user and have mode `0600`.
-   Inspect the existing container's effective UID/GID with `docker exec mammamiradio id`.
+2. Prepare the operator mapping on the Docker host before deploying the new
+   container, not by modifying a running container's runtime files. With the
+   default cache directory, its configuration path relative to the persistent
+   data mount is `cache/state/private_home_context.json` (container data mount:
+   `/data`). The file must be owned by the container's runtime user and have
+   mode `0600`. Inspect the existing container's effective UID/GID with
+   `docker exec mammamiradio id`.
 3. Supply the selected entity IDs from your own Home Assistant installation. This
    example uses fictional IDs; replace them. The file stays local, not in GitHub.
 
@@ -45,9 +49,14 @@ All mapped entities are explicitly approved for the station to use as Home conte
 A string ID is shorthand for a row with an ID-derived label, a unique default role
 and bronze priority. Object rows accept optional `label`, `label_en`, `label_it`,
 `role`, `priority` (gold, silver, bronze) and `state_map`. Roles must be unique.
-The file accepts 1–250 entities, no glob patterns. Unknown fields, duplicate IDs
-or roles, disallowed domains, malformed files, insecure permissions and symlinks
-fall back to the original authorization.
+The file accepts 1–250 entities and up to 128 KiB, with no glob patterns.
+Explicit roles start with a lowercase letter, use lowercase letters, digits
+and underscores, and have a maximum of 64 characters. Labels must be 1–64
+characters using letters, numbers and simple punctuation. Unknown fields,
+duplicate IDs or roles, disallowed domains, malformed files, insecure
+permissions and symlinks reject the entire mapping and fall back to the
+original authorization. Station-owned entities and synthetic ambient IDs
+cannot be selected.
 
 ### Explicit categorical state meanings
 
@@ -104,7 +113,11 @@ environment:
 ```
 
 The master Home-context flag and any existing on/off consent receipt still apply.
-If consent is ungranted, use the First Listen audio and fresh Home preview flow.
+The fork mapping replaces only a resolved narrow authorization. A verified
+legacy profile remains legacy, and unreadable compatibility evidence remains
+unresolved. If consent is ungranted, use the First Listen audio and fresh Home
+preview flow. The private scope does not create or alter legacy evidence or
+consent receipts.
 An already-enabled installation can adopt the new mapping on restart because the
 operator has explicitly supplied this flag and selected entities. If you prefer
 to review before any background prompt use, start with the master flag explicitly set to
@@ -130,8 +143,11 @@ on restart, so remove or set the master flag false to keep it disabled durably.
   remain separate configuration. Private mode requires the source entity to be
   selected as well. Numeric and supported attribute transitions work only on the
   deliberately retained state/attribute vocabulary, not arbitrary event text.
+- AI-generated entity labels are not requested in private mode; the mapping
+  supplies its own labels.
 - The anonymous Casa status card is suppressed in private mode. The admin
-  preview and Home diagnostics remain available. Historical admin diagnostics,
+  setup notice identifies the private scope; preview and Home diagnostics
+  remain available. Historical admin diagnostics,
   previously generated audio and derived memory may remain in persistent data.
 
 ## Deliberate limits
@@ -142,8 +158,11 @@ accepts switches, lights, fans, humidifiers, input booleans, timers, media playe
 vacuum/climate/weather/sun entities, selected binary/numeric sensors, and
 explicitly mapped input selects and categorical sensors. Textual sensor readings
 outside the fixed appliance-state vocabulary or an exact operator-specified
-state map, and media titles/artists, are withheld. Location, credentials and arbitrary attributes are
-not forwarded through the private projection. Presence sensors remain subject to
+state map, and media titles/artists, are withheld. GPS coordinates, credentials
+and arbitrary attributes are excluded from the private projection. A bounded
+scalar attribute allowlist retains device and unit metadata, temperature,
+brightness and area metadata. Use non-identifying labels and review the preview
+before sharing. Presence sensors remain subject to
 the existing personal-moment controls for casual director facts; only explicitly
 approved entities should be placed in the file at all.
 
@@ -151,6 +170,19 @@ The full HA REST state/registry response is still fetched locally by the existin
 provider. The configured AI provider can receive selected derived context and the
 TTS provider can receive generated scripts. The audio itself is audible to whoever
 can access the station. A private profile is not a guarantee of local-only inference.
+
+## Image publication and updates
+
+The personal fork workflow builds an AMD64 standalone image when
+`private-home-context` is pushed or its workflow is dispatched on that branch.
+It checks bundled-media rights, Python dependencies and the private-context
+and provider-probe tests in an offline candidate container before publishing.
+Successful builds update both the moving `fullcontext` tag and a
+commit-specific `fullcontext-<first 12 SHA characters>` tag under the fork's
+GHCR image. Pulling the new image and recreating the container is a separate
+operator action; retain the existing persistent data mount. Use the
+commit-specific tag to pin a tested build. The workflow does not build the
+official Home Assistant add-on or change a running station.
 
 ## Rollback
 
@@ -161,5 +193,6 @@ The local mapping can be removed separately. Existing stored audio, logs and
 memory are not erased by changing the image or flag; review or delete them
 separately if needed.
 
-The branch is independent of main. The official Home Profile feature may have
-a different mapping format; migration will require reviewing its documentation.
+The branch is maintained separately from main and periodically receives
+upstream updates. The official Home Profile feature may have a different
+mapping format; migration will require reviewing its documentation.

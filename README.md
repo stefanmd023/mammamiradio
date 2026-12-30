@@ -65,9 +65,16 @@ like the one above. Only older installations with a verified private profile
 matching the original installation and database can recover that access.
 
 Fresh installations start with Home context off under the default settings.
-If you opt in, the hosts can draw only on daylight and one unambiguous weather
+With upstream authorization, if you opt in, the hosts can draw only on daylight and one unambiguous weather
 source, with temperature rounded to five-degree Celsius bands. New installs
 cannot announce a finished timer or appliance. A key doesn't change that.
+
+This fork's standalone `private-home-context` branch adds a separate,
+opt-in [Private Home context](docs/private-home-context.md) mapping for
+operators who explicitly select their own entities. It is off by default
+and retains the normal Home enable/consent controls and hard mutes. It
+does not reconstruct a legacy profile or enable unrestricted Home access.
+Only use it on a station whose listeners may hear the approved details.
 
 The station runs on your hardware. It is not a voice assistant and does not run
 household automations. If you explicitly choose a Home Assistant speaker, it

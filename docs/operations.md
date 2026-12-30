@@ -144,7 +144,7 @@ Every variable the station reads, with its default and fallback. Model selection
 - `HA_URL`: Home Assistant API base URL (auto-set by the HA add-on to `http://supervisor/core`; direct Core installs normally use `http://host:8123`)
 - `HA_ENABLED`: force-enable HA integration (`true`/`1`/`yes`)
 - `MAMMAMIRADIO_HA_CONTEXT_ENABLED`: explicit permission for generated host segments to refresh and use the filtered Home Assistant state snapshot (`true`/`1`/`yes` | `false`/`0`/`no`). On a fresh or unclassified install, omission starts **off** until First Listen audio is confirmed and the operator enables a fresh filtered preview; a verified private Home profile may restore broader behavior at a segment boundary. Older installs without valid evidence remain off until fresh sound confirmation and narrow consent; already-narrow installs retain their behavior. The HA add-on exposes the optional choice as `ha_context_enabled`. Turning it off keeps HA entity publishing but stops full-state and timer reads/interrupts plus Home-derived host generation and memory work.
-- `MAMMAMIRADIO_HA_PRIVATE_FULL_CONTEXT` (personal fork only): default off. With an explicitly selected owner-only `cache/state/private_home_context.json` mapping, permits broader context for those entities after the normal Home enable/consent gate. Missing or invalid mapping falls back to upstream authorization. This does not create verified legacy evidence. See [Private Home context on the personal fork](private-home-context.md).
+- `MAMMAMIRADIO_HA_PRIVATE_FULL_CONTEXT` (personal standalone fork only): `true`/`1`/`yes` (case-insensitive) enable the explicit local mapping; omission and every other value leave it off. Reads `private_home_context.json` in the cache's `state/` directory, which must be a regular file owned by the runtime user with mode `0600`. Applies only to a resolved narrow authorization, never unresolved evidence or a verified legacy profile. The normal connection, Home enable/consent gate and hard mutes still apply. Missing or invalid mapping retains upstream authorization. Does not create verified legacy evidence or change the consent receipt. Restart after changing the flag or mapping. See [Private Home context on the personal fork](private-home-context.md).
 - `MAMMAMIRADIO_HA_CONTEXT_POLL_INTERVAL`: seconds between full Home Assistant state refreshes for host prompt context (positive integer; default `300`). Maps to `[homeassistant] poll_interval` / add-on `ha_context_poll_interval`; invalid values are ignored with a warning.
 - `MAMMAMIRADIO_HA_CONTEXT_REFRESH_TIMEOUT`: foreground wall-clock wait (seconds, positive float) before a warm prompt-context refresh falls back to the last prompt-safe snapshot (default `2.0`; env > toml). It never cancels the producer-owned request: one request continues in the background for at most 30 seconds total and may be adopted only at the next `BANTER`/`AD`/`NEWS_FLASH` preparation boundary, never into audio already rendering or queued. `/api/states`, optional registry metadata, and optional weather enrichment begin together; the optional calls are individually bounded, best-effort, and cannot extend that same 30-second cap. The first cold registry/weather warm-up waits in the foreground for the larger of the configured wait and 20 seconds (`_HA_CONTEXT_COLD_LOAD_TIMEOUT`); later segments while that request runs reuse the safe snapshot immediately. Failed attempts retry no earlier than the configured poll interval. A snapshot older than `max(2 × poll_interval, 120s)` — including a completed reply that becomes stale while waiting in the mailbox — is retained for diagnostics but withheld from prompts and delayed one-shots; the first fresh result after that gap resynchronizes ambient state without replaying delayed full-context events, directives, interrupts, ritual/radio matches, or running gags. Timer interrupts stay on their separate lightweight entity poll with `timer` provenance, so full-context stale suppression cannot erase a current timer alert. No new HA add-on option exposes the 30-second cap. A non-float or ≤0 configured foreground wait is ignored with a warning.
 - `MAMMAMIRADIO_HA_MOOD_LLM`: enable the experimental Home Assistant home-mood scene namer (`true`/`1`/`yes`; default **off**). Off means `classify_home_mood` uses the local heuristic ladder only. On means the station may ask the configured LLM for a short radio-friendly home mood from the already-budgeted HA context slice; missing keys, timeout, rejected or invalid output, disabled HA, and a tripped Anthropic circuit breaker (auth/usage failures already detected by script generation) all fall back to the heuristic ladder.
@@ -1185,6 +1185,24 @@ Keep `cache/mammamiradio.db` and `cache/state/` together in private backups.
 Preserve the profile's owner-only permissions. Never transplant a profile from
 another installation, edit conflicting evidence to force acceptance, or include
 the private profile in shared diagnostics.
+
+### Explicit local Home mapping (personal standalone fork)
+
+The opt-in fork extension is separate from the verified legacy profile above.
+A resolved narrow installation may use the locally approved entities while
+Home is enabled and consent permits access. Without the fork flag and a valid
+mapping, the upstream narrow scope remains in force. A verified legacy profile
+continues to use its original authorization; an unresolved evidence read still
+blocks preview and sharing. No consent receipt, legacy profile or provenance
+witness is rewritten by the mapping.
+
+The operator owns the file and must keep it with the persistent data directory.
+Changes to the selected entities, labels, roles or state meanings change the
+binding identity; restart after editing. The admin setup notice identifies the
+private scope, and public Casa moments are suppressed in that mode.
+Private mode does not request AI-generated entity labels: the operator supplies
+labels. Generated scripts and the resulting audio may still carry approved
+Home details. See [setup, schema, privacy and rollback](private-home-context.md).
 
 ## Home Assistant entities
 

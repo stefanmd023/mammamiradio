@@ -554,6 +554,38 @@ Check:
 
 Even when configured correctly, HA references are opportunistic. A saved token alone stays Full AI Radio until a prompt-safe context slice exists, and the prompt only encourages one casual reference when it fits.
 
+## Private Home mapping does not appear (personal standalone fork)
+
+If the admin shows daylight and weather only, first check which image the
+station is running. The upstream image does not implement the personal fork's
+mapping. With the fork image, check the following:
+
+- The deployment has explicitly enabled
+  `MAMMAMIRADIO_HA_PRIVATE_FULL_CONTEXT`, and the ordinary HA connection and
+  **Host home context** choice are enabled. Pending or revoked consent still
+  blocks Home work.
+- The mapped file is in the persistent cache's `state/` directory, is owned by
+  the runtime user, has exactly mode `0600` and is a regular file. Check the
+  JSON schema, unique IDs and roles, supported domains, and exact state tokens.
+  A generic log message, `Private Home context mapping is missing or invalid; keeping normal authorization`,
+  means the profile failed validation, not that it has been partly applied.
+- A verified legacy profile takes precedence. Unreadable compatibility
+  evidence stays unresolved; do not edit or fabricate that evidence.
+- In the admin Home preview, review the filtered selected entities before
+  enabling sharing. An individual entity may be absent because it is muted,
+  classified as sensitive or diagnostic, has an unsupported state, or its
+  current categorical state is not explicitly mapped.
+- `casual: false` excludes one state from casual director selection, not from
+  all Home context. Mute the source to exclude it from future Home work.
+  Approved details may still be opportunistic, not a promise of an announcement.
+- The public Casa card is intentionally hidden in private mode. This is not a
+  connection or authorization failure.
+
+After a mapping change, restart with the same persistent data at a planned
+moment, and review the preview. For setup and rollback see
+[Private Home context](private-home-context.md). Never attach the actual mapping
+file, credentials or household-state logs to public support requests.
+
 ## Home Assistant colour is paused
 
 Home context is projected in a separate worker process so the CPU work cannot

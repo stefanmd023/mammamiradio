@@ -8,6 +8,11 @@ Dates for published releases use Europe/Berlin.
 
 ## [Unreleased]
 
+- On the personal standalone fork, opt in to an explicit local Home entity
+  mapping, with bilingual labels and optional categorical state meanings.
+  Home consent and mutes still apply; unmapped entities stay excluded and
+  the public Casa card is hidden in private mode.
+
 ## [3.2.1] - 2026-12-28
 
 ### Changed
